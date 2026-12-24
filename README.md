@@ -1,0 +1,115 @@
+# immich-sdk-swift
+
+[![CI](https://github.com/happyx94/immich-sdk-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/immich-sdk-swift/actions/workflows/ci.yml)
+[![Integration](https://github.com/happyx94/immich-sdk-swift/actions/workflows/integration.yml/badge.svg)](https://github.com/happyx94/immich-sdk-swift/actions/workflows/integration.yml)
+
+Unofficial Swift client for the [Immich](https://immich.app) API, generated from Immich's OpenAPI spec with
+[swift-openapi-generator](https://github.com/apple/swift-openapi-generator) and regenerated when Immich releases.
+
+immich-sdk-swift by Lu Labs, maintained by [@happyx94](https://github.com/happyx94). Not affiliated with or
+endorsed by the Immich project or FUTO.
+
+Swift apps for Immich (galleries, Finder and tvOS viewers, sync tools) each hand-write the endpoints they need.
+This is the whole API, typed, async/await, plus a small layer for auth, Immich's date format and uploads. It runs on
+Apple platforms and Linux.
+
+## Install
+
+```swift
+dependencies: [
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.0"),
+],
+targets: [
+    .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
+]
+```
+
+Needs Swift 6.0 or newer (Xcode 16). macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, or Linux. Dependencies are
+Apple's `swift-openapi-runtime`, `swift-openapi-urlsession` and `swift-http-types`.
+
+## Versions
+
+Each release is generated from one Immich release. Use the one that matches your server; nearby server versions
+usually work since Immich rarely removes fields.
+
+| immich-sdk-swift | Immich API |
+| --- | --- |
+| 0.1.0 | v4.0.1 |
+
+The version is also in code: `Immich.version`.
+
+Versioning while on v0: regenerating for a new Immich release bumps the minor version (0.1.0 to 0.2.0), fixes to the
+hand-written code bump the patch version.
+
+## Usage
+
+```swift
+import Foundation
+import Immich
+
+let client = Client(
+    serverURL: URL(string: "https://photos.example.com")!,
+    apiKey: ProcessInfo.processInfo.environment["IMMICH_API_KEY"]!
+)
+
+// Every endpoint is a method; the output is an enum of documented responses.
+let albums = try await client.getAllAlbums().ok.body.json
+for album in albums {
+    print(album.albumName, album.assetCount)
+}
+
+// Uploads take a multipart body part by part, so there's a helper.
+let upload = try await client.uploadAsset(fileURL: URL(fileURLWithPath: "IMG_0001.jpg"))
+print(upload.id, upload.isDuplicate ? "already there" : "created")
+
+// Download the original.
+let original = try await client.downloadAsset(path: .init(id: upload.id)).ok.body.binary
+let data = try await Data(collecting: original, upTo: 100 << 20)
+```
+
+`.ok` and friends throw if the server sent a different status. To handle errors yourself, switch on the output:
+
+```swift
+switch try await client.getMyUser() {
+case .ok(let ok):
+    print(try ok.body.json.email)
+case .undocumented(let status, _):
+    print("HTTP", status)  // 401 for a bad key
+}
+```
+
+The server URL can be given with or without `/api`. API keys come from Account Settings > API Keys in the web UI.
+To use a session token from `login` instead, create the client with `Client(serverURL:accessToken:)`.
+
+If you build the client with the generated `Client.init(serverURL:configuration:transport:middlewares:)`, pass
+`configuration: Immich.configuration`. Immich sends dates with milliseconds, which the runtime's default date
+transcoder rejects.
+
+## What's generated and what isn't
+
+`Sources/Immich/Generated` is generator output from the spec in `spec/`, unchanged except for two fixes applied to a
+working copy of the spec first (see `scripts/prepare-spec.swift`):
+
+- `contentEncoding: base64url` is dropped, because the generator's parser rejects it.
+- Properties typed `anyOf: [X, null]` become plain optionals. Without this the generator drops them, so fields
+  like `AssetResponseDto.stack` and `AssetFaceResponseDto.person` would be missing.
+
+The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates) and `Upload.swift`.
+
+## Development
+
+```sh
+swift test                                   # unit tests, no server needed
+./scripts/regenerate.sh v4.0.1               # regenerate for an Immich tag
+IMMICH_TEST_URL=http://127.0.0.1:2283 swift test --filter IntegrationTests   # needs a throwaway server
+```
+
+The integration test signs up an admin if the server has none, so never point it at a server you care about. CI runs
+it against the pinned Immich release using Immich's own docker compose file. A scheduled workflow opens a pull request
+when Immich releases a new version.
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). The copy of Immich's OpenAPI spec in `spec/` stays under Immich's license (see
+[spec/README.md](spec/README.md)) and isn't compiled into the library. Immich is a trademark of its owners; this
+project just talks to its API.
