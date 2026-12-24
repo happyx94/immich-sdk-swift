@@ -893,16 +893,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -1192,16 +1192,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -1256,16 +1256,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -4333,16 +4333,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -5423,16 +5423,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -5515,16 +5515,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -5593,16 +5593,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -5734,16 +5734,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -7662,16 +7662,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -12030,16 +12030,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:
@@ -18978,16 +18978,16 @@ public struct Client: APIProtocol {
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
-                            "application/octet-stream"
+                            "*/*"
                         ]
                     )
                     switch chosenContentType {
-                    case "application/octet-stream":
+                    case "*/*":
                         body = try converter.getResponseBodyAsBinary(
                             OpenAPIRuntime.HTTPBody.self,
                             from: responseBody,
                             transforming: { value in
-                                .binary(value)
+                                .any(value)
                             }
                         )
                     default:

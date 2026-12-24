@@ -5,6 +5,8 @@
 // 2. Rewrites properties of the form `anyOf: [X, {type: null}]` to a plain optional X. The generator skips the
 //    null branch and then drops the whole property (asset.stack, face.person, ...), so without this those fields
 //    would be missing from the generated types.
+// 3. Changes `application/octet-stream` responses to `*/*`. Immich declares downloads and thumbnails as
+//    octet-stream but sends the real type (image/jpeg, video/mp4, ...), which the generated client rejects.
 
 import Foundation
 
@@ -23,6 +25,7 @@ func isNull(_ value: Any) -> Bool {
 
 var droppedEncodings = 0
 var collapsedNullables = 0
+var widenedResponses = 0
 
 func clean(_ value: Any) -> Any {
     if var object = value as? [String: Any] {
@@ -50,6 +53,19 @@ func clean(_ value: Any) -> Any {
                 object["required"] = required
             }
         }
+        if var responses = object["responses"] as? [String: Any] {
+            for (code, raw) in responses {
+                guard var response = raw as? [String: Any],
+                    var content = response["content"] as? [String: Any],
+                    let binary = content.removeValue(forKey: "application/octet-stream")
+                else { continue }
+                content["*/*"] = binary
+                response["content"] = content
+                responses[code] = response
+                widenedResponses += 1
+            }
+            object["responses"] = responses
+        }
         for (key, child) in object {
             object[key] = clean(child)
         }
@@ -64,4 +80,4 @@ func clean(_ value: Any) -> Any {
 spec = clean(spec) as! [String: Any]
 let out = try JSONSerialization.data(withJSONObject: spec, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
 try out.write(to: URL(fileURLWithPath: args[2]))
-print("prepare-spec: dropped \(droppedEncodings) base64url encodings, made \(collapsedNullables) nullable refs optional")
+print("prepare-spec: dropped \(droppedEncodings) base64url encodings, made \(collapsedNullables) nullable refs optional, widened \(widenedResponses) binary responses")

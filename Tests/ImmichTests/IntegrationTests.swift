@@ -82,7 +82,7 @@ final class IntegrationTests: XCTestCase {
         let albums = try await client.getAllAlbums().ok.body.json
         XCTAssertTrue(albums.contains { $0.id == album.id && $0.assetCount == 1 }, "album not listed with 1 asset")
 
-        let original = try await client.downloadAsset(path: .init(id: up.id)).ok.body.binary
+        let original = try await client.downloadAsset(path: .init(id: up.id)).ok.body.any
         let downloaded = try await Data(collecting: original, upTo: 10 << 20)
         XCTAssertEqual(downloaded, data)
 

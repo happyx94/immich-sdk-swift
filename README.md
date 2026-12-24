@@ -63,7 +63,7 @@ let upload = try await client.uploadAsset(fileURL: URL(fileURLWithPath: "IMG_000
 print(upload.id, upload.isDuplicate ? "already there" : "created")
 
 // Download the original.
-let original = try await client.downloadAsset(path: .init(id: upload.id)).ok.body.binary
+let original = try await client.downloadAsset(path: .init(id: upload.id)).ok.body.any
 let data = try await Data(collecting: original, upTo: 100 << 20)
 ```
 
@@ -93,6 +93,8 @@ working copy of the spec first (see `scripts/prepare-spec.swift`):
 - `contentEncoding: base64url` is dropped, because the generator's parser rejects it.
 - Properties typed `anyOf: [X, null]` become plain optionals. Without this the generator drops them, so fields
   like `AssetResponseDto.stack` and `AssetFaceResponseDto.person` would be missing.
+- Binary responses declared as `application/octet-stream` accept any content type. Immich sends the real type
+  (`image/jpeg`, `video/mp4`), which the generated client would otherwise reject.
 
 The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates) and `Upload.swift`.
 
