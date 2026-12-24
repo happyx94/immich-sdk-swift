@@ -25,17 +25,30 @@ extension Client {
         filename: String,
         createdAt: Date,
         modifiedAt: Date? = nil,
-        isFavorite: Bool? = nil
+        isFavorite: Bool = false
+    ) async throws -> UploadResult {
+        try await uploadAsset(
+            body: HTTPBody(data), filename: filename, createdAt: createdAt, modifiedAt: modifiedAt,
+            isFavorite: isFavorite)
+    }
+
+    /// Uploads a photo or video from an `HTTPBody`, so large files can be streamed instead of loaded into memory.
+    public func uploadAsset(
+        body: HTTPBody,
+        filename: String,
+        createdAt: Date,
+        modifiedAt: Date? = nil,
+        isFavorite: Bool = false
     ) async throws -> UploadResult {
         let dates = ImmichDateTranscoder()
         var parts: [Components.Schemas.AssetMediaCreateDto] = [
-            .assetData(.init(payload: .init(body: HTTPBody(data)), filename: filename)),
+            .assetData(.init(payload: .init(body: body), filename: filename)),
             .fileCreatedAt(.init(payload: .init(body: HTTPBody(try dates.encode(createdAt))))),
             .fileModifiedAt(.init(payload: .init(body: HTTPBody(try dates.encode(modifiedAt ?? createdAt))))),
             .filename(.init(payload: .init(body: HTTPBody(filename)))),
         ]
-        if let isFavorite {
-            parts.append(.isFavorite(.init(payload: .init(body: HTTPBody(isFavorite ? "true" : "false")))))
+        if isFavorite {
+            parts.append(.isFavorite(.init(payload: .init(body: HTTPBody("true")))))
         }
 
         let output = try await uploadAsset(body: .multipartForm(.init(parts)))
@@ -51,8 +64,9 @@ extension Client {
         }
     }
 
-    /// Uploads a file from disk, taking the dates from the file's attributes.
-    public func uploadAsset(fileURL: URL, isFavorite: Bool? = nil) async throws -> UploadResult {
+    /// Uploads a file from disk, taking the dates from the file's attributes. Reads the whole file into memory; for
+    /// large videos, pass a streaming `HTTPBody` to `uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)`.
+    public func uploadAsset(fileURL: URL, isFavorite: Bool = false) async throws -> UploadResult {
         let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
         let modified = attributes[.modificationDate] as? Date ?? Date()
         let created = attributes[.creationDate] as? Date ?? modified

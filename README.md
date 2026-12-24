@@ -9,9 +9,8 @@ Unofficial Swift client for the [Immich](https://immich.app) API, generated from
 immich-sdk-swift by Lu Labs, maintained by [@happyx94](https://github.com/happyx94). Not affiliated with or
 endorsed by the Immich project or FUTO.
 
-Swift apps for Immich (galleries, Finder and tvOS viewers, sync tools) each hand-write the endpoints they need.
-This is the whole API, typed, async/await, plus a small layer for auth, Immich's date format and uploads. It runs on
-Apple platforms and Linux.
+Most Swift apps for Immich hand-write the few endpoints they need. This is the whole API, typed, async/await, plus a
+small layer for auth, Immich's date format and uploads. It runs on Apple platforms and Linux.
 
 ## Install
 
@@ -36,7 +35,7 @@ usually work since Immich rarely removes fields.
 | --- | --- |
 | 0.1.0 | v4.0.1 |
 
-The version is also in code: `Immich.version`.
+The version is also in code: `ImmichAPI.version`.
 
 Versioning while on v0: regenerating for a new Immich release bumps the minor version (0.1.0 to 0.2.0), fixes to the
 hand-written code bump the patch version.
@@ -79,20 +78,30 @@ case .undocumented(let status, _):
 ```
 
 The server URL can be given with or without `/api`. API keys come from Account Settings > API Keys in the web UI.
-To use a session token from `login` instead, create the client with `Client(serverURL:accessToken:)`.
+To use a session token from `login` instead, create the client with `Client(serverURL:accessToken:)`; for the public
+endpoints (`pingServer`, `login`) use `Client(serverURL:)`. `Client` is also available as `ImmichClient` if the name
+clashes with something in your app.
+
+`uploadAsset(fileURL:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
+`uploadAsset(body:filename:createdAt:)`.
+
+The API key goes out as a header on every request, and URLSession follows redirects with it. Point the client at the
+server's final https URL rather than one that redirects.
 
 If you build the client with the generated `Client.init(serverURL:configuration:transport:middlewares:)`, pass
-`configuration: Immich.configuration`. Immich sends dates with milliseconds, which the runtime's default date
+`configuration: ImmichAPI.configuration`. Immich sends dates with milliseconds, which the runtime's default date
 transcoder rejects.
 
 ## What's generated and what isn't
 
-`Sources/Immich/Generated` is generator output from the spec in `spec/`, unchanged except for two fixes applied to a
+`Sources/Immich/Generated` is generator output from the spec in `spec/`, unchanged except for three fixes applied to a
 working copy of the spec first (see `scripts/prepare-spec.swift`):
 
 - `contentEncoding: base64url` is dropped, because the generator's parser rejects it.
 - Properties typed `anyOf: [X, null]` become plain optionals. Without this the generator drops them, so fields
-  like `AssetResponseDto.stack` and `AssetFaceResponseDto.person` would be missing.
+  like `AssetResponseDto.stack` and `AssetFaceResponseDto.person` would be missing. The catch: a nil value is left
+  out of a request instead of sent as `null`, so you can't reset `avatarColor` to the default through
+  `updateMyUser`.
 - Binary responses declared as `application/octet-stream` accept any content type. Immich sends the real type
   (`image/jpeg`, `video/mp4`), which the generated client would otherwise reject.
 

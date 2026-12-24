@@ -29,11 +29,10 @@ final class IntegrationTests: XCTestCase {
             throw XCTSkip("IMMICH_TEST_URL not set")
         }
 
-        let ping = try await Client(serverURL: url, apiKey: "").pingServer().ok.body.json
+        let anonymous = Client(serverURL: url)
+        let ping = try await anonymous.pingServer().ok.body.json
         XCTAssertEqual(ping.res, "pong")
 
-        // The public endpoints ignore the empty key.
-        let anonymous = Client(serverURL: url, apiKey: "")
         // First admin. A 400 means it already exists, which is fine on a rerun.
         let signup = try await anonymous.signUpAdmin(
             body: .json(.init(email: Self.email, name: "Admin", password: Self.password)))
@@ -55,7 +54,7 @@ final class IntegrationTests: XCTestCase {
         let client = Client(serverURL: url, apiKey: key.secret)
 
         let version = try await client.getServerVersion().ok.body.json
-        print("server v\(version.major).\(version.minor).\(version.patch), client generated from \(Immich.version)")
+        print("server v\(version.major).\(version.minor).\(version.patch), client generated from \(ImmichAPI.version)")
 
         let me = try await client.getMyUser().ok.body.json
         XCTAssertEqual(me.email, Self.email)

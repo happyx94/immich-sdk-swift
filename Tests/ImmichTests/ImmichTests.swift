@@ -42,27 +42,33 @@ let serverVersionJSON = #"{"major":4,"minor":0,"patch":1,"featureLevel":1}"#
 final class ImmichTests: XCTestCase {
     func testAPIURLAppendsAPI() {
         XCTAssertEqual(
-            Immich.apiURL(for: URL(string: "https://photos.example.com")!).absoluteString,
+            ImmichAPI.apiURL(for: URL(string: "https://photos.example.com")!).absoluteString,
             "https://photos.example.com/api")
         XCTAssertEqual(
-            Immich.apiURL(for: URL(string: "https://photos.example.com/")!).absoluteString,
+            ImmichAPI.apiURL(for: URL(string: "https://photos.example.com/")!).absoluteString,
             "https://photos.example.com/api")
         XCTAssertEqual(
-            Immich.apiURL(for: URL(string: "https://example.com/immich")!).absoluteString,
+            ImmichAPI.apiURL(for: URL(string: "https://example.com/immich")!).absoluteString,
             "https://example.com/immich/api")
     }
 
     func testAPIURLKeepsExistingAPI() {
         XCTAssertEqual(
-            Immich.apiURL(for: URL(string: "https://photos.example.com/api")!).absoluteString,
+            ImmichAPI.apiURL(for: URL(string: "https://photos.example.com/api")!).absoluteString,
             "https://photos.example.com/api")
         XCTAssertEqual(
-            Immich.apiURL(for: URL(string: "http://10.0.0.5:2283/api/")!).absoluteString,
-            "http://10.0.0.5:2283/api/")
+            ImmichAPI.apiURL(for: URL(string: "http://10.0.0.5:2283/api")!).absoluteString,
+            "http://10.0.0.5:2283/api")
+    }
+
+    func testAPIURLDropsQueryAndFragment() {
+        XCTAssertEqual(
+            ImmichAPI.apiURL(for: URL(string: "https://photos.example.com/?a=1#x")!).absoluteString,
+            "https://photos.example.com/api")
     }
 
     func testVersionIsSet() {
-        XCTAssertTrue(Immich.version.hasPrefix("v"))
+        XCTAssertTrue(ImmichAPI.version.hasPrefix("v"))
     }
 
     func testAPIKeyHeaderAndDecoding() async throws {

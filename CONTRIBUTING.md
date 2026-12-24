@@ -6,7 +6,7 @@ Keep changes small and focused.
   tokens and server URLs.
 - **Generated code**: don't edit `Sources/Immich/Generated` by hand. Change `spec/openapi-generator-config.yaml` or
   `scripts/regenerate.sh`, run `./scripts/regenerate.sh` and commit the result. CI fails if the generated code
-  doesn't match.
+  doesn't match. Regenerate on Linux (or in the `swift:6.4` Docker image), since that's what CI compares against.
 - **Pull requests**: one topic per PR, with a test (see `Tests/ImmichTests` for the stub transport). Run
   `swift build` and `swift test` first.
 

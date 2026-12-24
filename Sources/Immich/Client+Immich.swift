@@ -3,7 +3,25 @@ import HTTPTypes
 import OpenAPIRuntime
 import OpenAPIURLSession
 
+/// Another name for the generated `Client`, handy when `Client` clashes with a type in your app.
+public typealias ImmichClient = Client
+
 extension Client {
+    /// Creates a client without credentials, for the few public endpoints (`pingServer`, `login`,
+    /// `signUpAdmin`, ...).
+    public init(
+        serverURL: URL,
+        transport: any ClientTransport = URLSessionTransport(),
+        middlewares: [any ClientMiddleware] = []
+    ) {
+        self.init(
+            serverURL: ImmichAPI.apiURL(for: serverURL),
+            configuration: ImmichAPI.configuration,
+            transport: transport,
+            middlewares: middlewares
+        )
+    }
+
     /// Creates a client for an Immich server that authenticates with an API key.
     ///
     /// - Parameters:
@@ -19,8 +37,8 @@ extension Client {
         middlewares: [any ClientMiddleware] = []
     ) {
         self.init(
-            serverURL: Immich.apiURL(for: serverURL),
-            configuration: Immich.configuration,
+            serverURL: ImmichAPI.apiURL(for: serverURL),
+            configuration: ImmichAPI.configuration,
             transport: transport,
             middlewares: [APIKeyMiddleware(apiKey: apiKey)] + middlewares
         )
@@ -34,8 +52,8 @@ extension Client {
         middlewares: [any ClientMiddleware] = []
     ) {
         self.init(
-            serverURL: Immich.apiURL(for: serverURL),
-            configuration: Immich.configuration,
+            serverURL: ImmichAPI.apiURL(for: serverURL),
+            configuration: ImmichAPI.configuration,
             transport: transport,
             middlewares: [BearerTokenMiddleware(token: accessToken)] + middlewares
         )
@@ -43,21 +61,23 @@ extension Client {
 }
 
 /// Helpers that don't fit on `Client`.
-public enum Immich {
+public enum ImmichAPI {
     /// Client configuration that matches what Immich sends. Immich writes dates with milliseconds
     /// (`2026-01-02T03:04:05.000Z`), which the runtime's default transcoder rejects. Pass this if you call
     /// `Client.init(serverURL:configuration:transport:middlewares:)` yourself.
     public static let configuration = Configuration(dateTranscoder: ImmichDateTranscoder())
 
-    /// Returns `serverURL` with `/api` appended, unless the path already ends in `/api`.
+    /// Returns `serverURL` with `/api` appended, unless the path already ends in `/api`. Trailing slashes, the
+    /// query and the fragment are dropped, since the transport appends each operation's path to this URL.
     public static func apiURL(for serverURL: URL) -> URL {
-        var path = serverURL.path
-        while path.hasSuffix("/") { path.removeLast() }
-        if path.hasSuffix("/api") { return serverURL }
         guard var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false) else {
             return serverURL.appendingPathComponent("api")
         }
-        components.path = path + "/api"
+        var path = components.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        components.percentEncodedPath = path.hasSuffix("/api") ? path : path + "/api"
+        components.query = nil
+        components.fragment = nil
         return components.url ?? serverURL.appendingPathComponent("api")
     }
 }
