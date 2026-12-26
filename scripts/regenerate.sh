@@ -9,7 +9,7 @@ GENERATOR_VERSION="1.14.4"
 cd "$(dirname "$0")/.."
 
 if [ -n "${1:-}" ]; then
-  curl -fsSL -o spec/immich-openapi-specs.json \
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o spec/immich-openapi-specs.json \
     "https://raw.githubusercontent.com/immich-app/immich/$1/open-api/immich-openapi-specs.json"
   echo "$1" > spec/IMMICH_VERSION
 fi
