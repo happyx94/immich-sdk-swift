@@ -39,6 +39,11 @@ extension ImmichAPI {
         return request
     }
 
+    static func isSameOrigin(_ original: URL?, _ target: URL) -> Bool {
+        guard let original else { return false }
+        return Origin.keepsCredentials(from: Origin(original), to: Origin(target))
+    }
+
     struct Origin: Equatable {
         var scheme: String?
         var host: String?
@@ -47,7 +52,7 @@ extension ImmichAPI {
         init(_ url: URL) {
             let components = URLComponents(url: url, resolvingAgainstBaseURL: true)
             scheme = components?.scheme?.lowercased()
-            host = components?.host?.lowercased()
+            host = components?.host.flatMap { $0.isEmpty ? nil : $0.lowercased() }
             port = components?.port ?? Origin.defaultPort(for: scheme)
         }
 
@@ -89,6 +94,17 @@ public final class CredentialStrippingRedirectDelegate: NSObject, URLSessionTask
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        completionHandler(ImmichAPI.redirectedRequest(request, from: task.originalRequest?.url ?? response.url))
+        var next = ImmichAPI.redirectedRequest(request, from: task.originalRequest?.url ?? response.url)
+        // Apple's URLSession drops Authorization on every redirect, even to the same origin. Put back credential
+        // headers from the request being redirected (never from an earlier hop) when the origin is unchanged, so
+        // both platforms behave the same.
+        if next.url.map({ ImmichAPI.isSameOrigin(task.originalRequest?.url, $0) }) == true,
+            let previous = task.currentRequest
+        {
+            for name in ImmichAPI.credentialHeaders where next.value(forHTTPHeaderField: name) == nil {
+                if let value = previous.value(forHTTPHeaderField: name) { next.setValue(value, forHTTPHeaderField: name) }
+            }
+        }
+        completionHandler(next)
     }
 }
