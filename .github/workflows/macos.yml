@@ -1,0 +1,35 @@
+name: macOS
+
+# Hosted macOS runners are short right now and jobs often get cancelled before they
+# start, which turns every push red. So macOS runs on release tags and by hand.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start redirect test server
+        run: |
+          nohup python3 scripts/redirect_test_server.py 8091 8092 > redirect-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/echo')" 2>/dev/null && exit 0
+            sleep 1
+          done
+          cat redirect-server.log
+          exit 1
+      - name: Build and test
+        env:
+          REDIRECT_TEST_SERVER: http://127.0.0.1:8091
+          REDIRECT_TEST_REQUIRED: "1"
+        run: swift test
