@@ -28,7 +28,14 @@ jobs:
           persist-credentials: false
       - name: Build
         run: swift build
+      - name: Start redirect test server
+        run: |
+          command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq python3)
+          nohup python3 scripts/redirect_test_server.py 8091 8092 >/dev/null 2>&1 &
+          sleep 1
       - name: Test
+        env:
+          REDIRECT_TEST_SERVER: http://127.0.0.1:8091
         run: swift test
 
   macos:
@@ -39,7 +46,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Start redirect test server
+        run: |
+          command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq python3)
+          nohup python3 scripts/redirect_test_server.py 8091 8092 >/dev/null 2>&1 &
+          sleep 1
       - name: Build and test
+        env:
+          REDIRECT_TEST_SERVER: http://127.0.0.1:8091
         run: swift test
 
   generated-code:

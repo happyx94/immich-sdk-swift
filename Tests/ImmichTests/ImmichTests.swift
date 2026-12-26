@@ -3,6 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import XCTest
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 @testable import Immich
 
 /// Records requests and answers each one with a canned response.
@@ -194,5 +198,149 @@ final class ImmichTests: XCTestCase {
             transport: transport)
         let result = try await client.uploadAsset(data: Data("x".utf8), filename: "a.jpg", createdAt: Date())
         XCTAssertTrue(result.isDuplicate)
+    }
+
+    // MARK: Middleware order
+
+    func testAuthMiddlewareRunsBeforeCustomMiddlewares() async throws {
+        let transport = StubTransport(json: serverVersionJSON)
+        let seen = HeaderRecorder()
+        let client = Client(
+            serverURL: URL(string: "https://photos.example.com")!,
+            apiKey: "test-key",
+            transport: transport,
+            middlewares: [seen, OverrideKey(value: "override")])
+
+        _ = try await client.getServerVersion()
+
+        let recorded = await seen.apiKeys
+        XCTAssertEqual(recorded, ["test-key"], "custom middleware should see the key already set")
+        let sentRequests = await transport.requests
+        XCTAssertEqual(sentRequests.first?.request.headerFields[.immichAPIKey], "override")
+    }
+
+    func testBearerMiddlewareRunsBeforeCustomMiddlewares() async throws {
+        let transport = StubTransport(json: serverVersionJSON)
+        let seen = HeaderRecorder()
+        let client = Client(
+            serverURL: URL(string: "https://photos.example.com")!,
+            accessToken: "session",
+            transport: transport,
+            middlewares: [seen])
+
+        _ = try await client.getServerVersion()
+
+        let recorded = await seen.authorizations
+        XCTAssertEqual(recorded, ["Bearer session"])
+    }
+
+    // MARK: Redirects
+
+    func testSameOriginRedirectKeepsCredentials() throws {
+        let original = URL(string: "https://photos.example.com/api/assets/1/original")!
+        let redirected = request("https://photos.example.com:443/api/assets/1/download")
+        let result = ImmichAPI.redirectedRequest(redirected, from: original)
+        XCTAssertEqual(result.value(forHTTPHeaderField: "x-api-key"), "k")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "Authorization"), "Bearer t")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "Cookie"), "c=1")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "Accept"), "application/json")
+    }
+
+    func testCrossOriginRedirectDropsCredentials() throws {
+        let original = URL(string: "https://photos.example.com/api/assets/1/original")!
+        for target in [
+            "https://cdn.example.net/file",  // other host
+            "https://photos.example.com:8443/file",  // other port
+            "http://photos.example.com/file",  // https to http
+            "https://PHOTOS.example.com.evil.test/file",
+        ] {
+            let result = ImmichAPI.redirectedRequest(request(target), from: original)
+            XCTAssertNil(result.value(forHTTPHeaderField: "x-api-key"), target)
+            XCTAssertNil(result.value(forHTTPHeaderField: "Authorization"), target)
+            XCTAssertNil(result.value(forHTTPHeaderField: "Proxy-Authorization"), target)
+            XCTAssertNil(result.value(forHTTPHeaderField: "Cookie"), target)
+            XCTAssertEqual(result.value(forHTTPHeaderField: "Accept"), "application/json", target)
+        }
+    }
+
+    func testHostCaseDoesNotChangeOrigin() {
+        let original = URL(string: "https://Photos.Example.com/api")!
+        let result = ImmichAPI.redirectedRequest(request("https://photos.example.com/api/x"), from: original)
+        XCTAssertEqual(result.value(forHTTPHeaderField: "x-api-key"), "k")
+    }
+
+    func testMissingOriginalDropsCredentials() {
+        let result = ImmichAPI.redirectedRequest(request("https://photos.example.com/x"), from: nil)
+        XCTAssertNil(result.value(forHTTPHeaderField: "x-api-key"))
+    }
+
+    func testDelegateUsesOriginalRequestOrigin() throws {
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: URLRequest(url: URL(string: "https://photos.example.com/api/x")!))
+        let response = try XCTUnwrap(
+            HTTPURLResponse(
+                url: URL(string: "https://photos.example.com/api/x")!, statusCode: 302, httpVersion: nil,
+                headerFields: ["Location": "https://cdn.example.net/file"]))
+        let delegate = CredentialStrippingRedirectDelegate()
+        let box = RequestBox()
+        delegate.urlSession(
+            session, task: task, willPerformHTTPRedirection: response,
+            newRequest: request("https://cdn.example.net/file")
+        ) { box.value = $0 }
+        task.cancel()
+        let result = try XCTUnwrap(box.value)
+        XCTAssertNil(result.value(forHTTPHeaderField: "x-api-key"))
+        XCTAssertEqual(result.url?.host, "cdn.example.net")
+    }
+
+    func testDefaultTransportUsesRedirectSafeSession() {
+        XCTAssertTrue(ImmichAPI.redirectSafeSession.delegate is CredentialStrippingRedirectDelegate)
+    }
+
+    private func request(_ url: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: url)!)
+        request.setValue("k", forHTTPHeaderField: "x-api-key")
+        request.setValue("Bearer t", forHTTPHeaderField: "Authorization")
+        request.setValue("p", forHTTPHeaderField: "Proxy-Authorization")
+        request.setValue("c=1", forHTTPHeaderField: "Cookie")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        return request
+    }
+}
+
+final class RequestBox: @unchecked Sendable {
+    var value: URLRequest?
+}
+
+actor HeaderRecorder: ClientMiddleware {
+    private(set) var apiKeys: [String] = []
+    private(set) var authorizations: [String] = []
+
+    func intercept(
+        _ request: HTTPRequest,
+        body: HTTPBody?,
+        baseURL: URL,
+        operationID: String,
+        next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        if let key = request.headerFields[.immichAPIKey] { apiKeys.append(key) }
+        if let auth = request.headerFields[.authorization] { authorizations.append(auth) }
+        return try await next(request, body, baseURL)
+    }
+}
+
+struct OverrideKey: ClientMiddleware {
+    var value: String
+
+    func intercept(
+        _ request: HTTPRequest,
+        body: HTTPBody?,
+        baseURL: URL,
+        operationID: String,
+        next: @Sendable (HTTPRequest, HTTPBody?, URL) async throws -> (HTTPResponse, HTTPBody?)
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        var request = request
+        request.headerFields[.immichAPIKey] = value
+        return try await next(request, body, baseURL)
     }
 }

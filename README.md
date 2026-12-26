@@ -2,6 +2,8 @@
 
 [![CI](https://github.com/happyx94/immich-sdk-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/immich-sdk-swift/actions/workflows/ci.yml)
 [![Integration](https://github.com/happyx94/immich-sdk-swift/actions/workflows/integration.yml/badge.svg)](https://github.com/happyx94/immich-sdk-swift/actions/workflows/integration.yml)
+[![Swift versions](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fhappyx94%2Fimmich-sdk-swift%2Fbadge%3Ftype%3Dswift-versions)](https://swiftpackageindex.com/happyx94/immich-sdk-swift)
+[![Platforms](https://img.shields.io/endpoint?url=https%3A%2F%2Fswiftpackageindex.com%2Fapi%2Fpackages%2Fhappyx94%2Fimmich-sdk-swift%2Fbadge%3Ftype%3Dplatforms)](https://swiftpackageindex.com/happyx94/immich-sdk-swift)
 
 Unofficial Swift client for the [Immich](https://immich.app) API, generated from Immich's OpenAPI spec with
 [swift-openapi-generator](https://github.com/apple/swift-openapi-generator) and regenerated when Immich releases.
@@ -85,8 +87,11 @@ clashes with something in your app.
 `uploadAsset(fileURL:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
 `uploadAsset(body:filename:createdAt:)`.
 
-The API key goes out as a header on every request, and URLSession follows redirects with it. Point the client at the
-server's final https URL rather than one that redirects.
+The API key or token goes out as a header on every request. The default transport follows redirects but drops
+`x-api-key`, `Authorization`, `Proxy-Authorization` and `Cookie` when a redirect leaves the server's origin (scheme,
+host and port), so credentials never reach another host. If you pass your own `URLSessionTransport`, give its session a
+`CredentialStrippingRedirectDelegate` to keep that behavior. It's still best to point the client at the server's final
+https URL.
 
 If you build the client with the generated `Client.init(serverURL:configuration:transport:middlewares:)`, pass
 `configuration: ImmichAPI.configuration`. Immich sends dates with milliseconds, which the runtime's default date

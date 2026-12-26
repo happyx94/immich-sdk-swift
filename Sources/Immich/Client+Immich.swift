@@ -11,7 +11,7 @@ extension Client {
     /// `signUpAdmin`, ...).
     public init(
         serverURL: URL,
-        transport: any ClientTransport = URLSessionTransport(),
+        transport: any ClientTransport = ImmichAPI.defaultTransport(),
         middlewares: [any ClientMiddleware] = []
     ) {
         self.init(
@@ -28,12 +28,13 @@ extension Client {
     ///   - serverURL: The server's base URL, for example `https://photos.example.com`. The `/api` suffix is added
     ///     if it's missing.
     ///   - apiKey: An API key created under Account Settings > API Keys.
-    ///   - transport: The HTTP transport. Defaults to `URLSessionTransport()`.
+    ///   - transport: The HTTP transport. Defaults to `ImmichAPI.defaultTransport()`, which drops credentials on
+    ///     cross-origin redirects.
     ///   - middlewares: Extra middlewares, run after the one that adds the API key.
     public init(
         serverURL: URL,
         apiKey: String,
-        transport: any ClientTransport = URLSessionTransport(),
+        transport: any ClientTransport = ImmichAPI.defaultTransport(),
         middlewares: [any ClientMiddleware] = []
     ) {
         self.init(
@@ -48,7 +49,7 @@ extension Client {
     public init(
         serverURL: URL,
         accessToken: String,
-        transport: any ClientTransport = URLSessionTransport(),
+        transport: any ClientTransport = ImmichAPI.defaultTransport(),
         middlewares: [any ClientMiddleware] = []
     ) {
         self.init(
