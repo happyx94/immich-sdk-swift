@@ -23,9 +23,12 @@ extension ImmichAPI {
     }
 
     /// Returns `request` with credential headers removed if `request.url` is on a different origin than
-    /// `original`. Header names match case-insensitively.
+    /// `original`. Header names match case-insensitively. An upgrade from `http` to `https` on the same host
+    /// (default ports) keeps the headers, since they already went out on the first request. Anything that can't be
+    /// parsed is treated as a different origin.
     public static func redirectedRequest(_ request: URLRequest, from original: URL?) -> URLRequest {
-        guard let original, let target = request.url, Origin(original) == Origin(target) else {
+        guard let original, let target = request.url, Origin.keepsCredentials(from: Origin(original), to: Origin(target))
+        else {
             var stripped = request
             let sensitive = Set(credentialHeaders.map { $0.lowercased() })
             for name in (request.allHTTPHeaderFields ?? [:]).keys where sensitive.contains(name.lowercased()) {
@@ -48,6 +51,13 @@ extension ImmichAPI {
             port = components?.port ?? Origin.defaultPort(for: scheme)
         }
 
+        static func keepsCredentials(from source: Origin, to target: Origin) -> Bool {
+            guard source.scheme != nil, source.host != nil, target.scheme != nil, target.host != nil else { return false }
+            if source == target { return true }
+            return source.scheme == "http" && source.port == 80 && target.scheme == "https" && target.port == 443
+                && source.host == target.host
+        }
+
         static func defaultPort(for scheme: String?) -> Int? {
             switch scheme {
             case "http": return 80
@@ -60,7 +70,8 @@ extension ImmichAPI {
 
 /// A `URLSession` delegate that follows redirects but drops `Authorization`, `Proxy-Authorization`, `x-api-key`
 /// and `Cookie` when the redirect goes to a different origin than the original request, so an API key or token
-/// is never sent to another host.
+/// is never sent to another host. Only those headers are removed; credentials a custom middleware puts in other
+/// headers are not.
 ///
 /// Use it when you build your own session for `URLSessionTransport`:
 ///
@@ -76,7 +87,7 @@ public final class CredentialStrippingRedirectDelegate: NSObject, URLSessionTask
         task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse,
         newRequest request: URLRequest,
-        completionHandler: @escaping (URLRequest?) -> Void
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(ImmichAPI.redirectedRequest(request, from: task.originalRequest?.url ?? response.url))
     }

@@ -23,5 +23,5 @@ let package = Package(
         ),
         .testTarget(name: "ImmichTests", dependencies: ["Immich"]),
     ],
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v6]
 )

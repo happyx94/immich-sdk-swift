@@ -252,6 +252,7 @@ final class ImmichTests: XCTestCase {
             "https://cdn.example.net/file",  // other host
             "https://photos.example.com:8443/file",  // other port
             "http://photos.example.com/file",  // https to http
+            "http://photos.example.com:443/file",
             "https://PHOTOS.example.com.evil.test/file",
         ] {
             let result = ImmichAPI.redirectedRequest(request(target), from: original)
@@ -267,6 +268,22 @@ final class ImmichTests: XCTestCase {
         let original = URL(string: "https://Photos.Example.com/api")!
         let result = ImmichAPI.redirectedRequest(request("https://photos.example.com/api/x"), from: original)
         XCTAssertEqual(result.value(forHTTPHeaderField: "x-api-key"), "k")
+    }
+
+    func testHTTPToHTTPSUpgradeOnSameHostKeepsCredentials() {
+        let original = URL(string: "http://photos.example.com/api/x")!
+        let kept = ImmichAPI.redirectedRequest(request("https://photos.example.com/api/x"), from: original)
+        XCTAssertEqual(kept.value(forHTTPHeaderField: "x-api-key"), "k")
+        let otherHost = ImmichAPI.redirectedRequest(request("https://other.example.com/api/x"), from: original)
+        XCTAssertNil(otherHost.value(forHTTPHeaderField: "x-api-key"))
+        let otherPort = ImmichAPI.redirectedRequest(request("https://photos.example.com:8443/x"), from: original)
+        XCTAssertNil(otherPort.value(forHTTPHeaderField: "x-api-key"))
+    }
+
+    func testUnparseableOriginDropsCredentials() {
+        let original = URL(string: "file:///tmp/x")!
+        let result = ImmichAPI.redirectedRequest(request("file:///tmp/y"), from: original)
+        XCTAssertNil(result.value(forHTTPHeaderField: "x-api-key"))
     }
 
     func testMissingOriginalDropsCredentials() {
@@ -293,7 +310,7 @@ final class ImmichTests: XCTestCase {
         XCTAssertEqual(result.url?.host, "cdn.example.net")
     }
 
-    func testDefaultTransportUsesRedirectSafeSession() {
+    func testRedirectSafeSessionHasStrippingDelegate() {
         XCTAssertTrue(ImmichAPI.redirectSafeSession.delegate is CredentialStrippingRedirectDelegate)
     }
 

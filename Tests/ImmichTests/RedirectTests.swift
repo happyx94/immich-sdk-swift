@@ -14,15 +14,24 @@ import XCTest
 /// the redirecting server's base URL, for example `http://127.0.0.1:8091`.
 final class RedirectTests: XCTestCase {
     private func serverURL() throws -> URL {
-        guard let value = ProcessInfo.processInfo.environment["REDIRECT_TEST_SERVER"], let url = URL(string: value)
-        else { throw XCTSkip("REDIRECT_TEST_SERVER not set") }
+        let env = ProcessInfo.processInfo.environment
+        guard let value = env["REDIRECT_TEST_SERVER"], let url = URL(string: value) else {
+            // The CI workflow sets REDIRECT_TEST_REQUIRED so a missing server fails instead of skipping.
+            if env["REDIRECT_TEST_REQUIRED"] == "1" {
+                XCTFail("REDIRECT_TEST_SERVER must be set in CI")
+            }
+            throw XCTSkip("REDIRECT_TEST_SERVER not set")
+        }
         return url
     }
 
     private func echoedHeaders(_ transport: any ClientTransport, path: String) async throws -> [String: String] {
         let request = HTTPRequest(
             method: .get, scheme: nil, authority: nil, path: path,
-            headerFields: [.immichAPIKey: "k", .authorization: "Bearer t", .cookie: "c=1", .accept: "application/json"])
+            headerFields: [
+                .immichAPIKey: "k", .authorization: "Bearer t", .proxyAuthorization: "Basic p", .cookie: "c=1",
+                .accept: "application/json",
+            ])
         let (response, body) = try await transport.send(request, body: nil, baseURL: try serverURL(), operationID: "probe")
         XCTAssertEqual(response.status, .ok)
         let data = try await Data(collecting: XCTUnwrap(body), upTo: 1 << 20)
@@ -30,21 +39,31 @@ final class RedirectTests: XCTestCase {
     }
 
     func testCrossOriginRedirectDropsCredentials() async throws {
-        let headers = try await echoedHeaders(ImmichAPI.defaultTransport(), path: "/cross")
-        XCTAssertNil(headers["x-api-key"])
-        XCTAssertNil(headers["authorization"])
-        XCTAssertNil(headers["cookie"])
-        XCTAssertEqual(headers["accept"], "application/json")
+        // /cross goes to another port, /cross-host to another host name for the same machine.
+        for path in ["/cross", "/cross-host"] {
+            let headers = try await echoedHeaders(ImmichAPI.defaultTransport(), path: path)
+            XCTAssertEqual(headers["x-served-by"], "b", path)
+            XCTAssertNil(headers["x-api-key"], path)
+            XCTAssertNil(headers["authorization"], path)
+            XCTAssertNil(headers["proxy-authorization"], path)
+            XCTAssertNil(headers["cookie"], path)
+            XCTAssertEqual(headers["accept"], "application/json", path)
+        }
     }
 
     func testSameOriginRedirectKeepsCredentials() async throws {
         let headers = try await echoedHeaders(ImmichAPI.defaultTransport(), path: "/same")
+        XCTAssertEqual(headers["x-served-by"], "a")
         XCTAssertEqual(headers["x-api-key"], "k")
         XCTAssertEqual(headers["authorization"], "Bearer t")
     }
 
-    /// Not an assertion: logs what a plain URLSessionTransport forwards, for comparison.
+    /// Not an assertion: logs what a plain URLSessionTransport forwards, for comparison. Runs only with
+    /// REDIRECT_TEST_BASELINE=1.
     func testPlainTransportBaseline() async throws {
+        guard ProcessInfo.processInfo.environment["REDIRECT_TEST_BASELINE"] == "1" else {
+            throw XCTSkip("REDIRECT_TEST_BASELINE not set")
+        }
         let headers = try await echoedHeaders(URLSessionTransport(), path: "/cross")
         print("plain URLSessionTransport cross-origin redirect forwarded:", headers.keys.sorted())
     }

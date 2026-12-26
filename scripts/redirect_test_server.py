@@ -16,12 +16,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", f"http://127.0.0.1:{PORT_B}/echo")
             self.end_headers()
             return
+        if self.path == "/cross-host":
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{PORT_B}/echo")
+            self.end_headers()
+            return
         if self.path == "/same":
             self.send_response(302)
             self.send_header("Location", "/echo")
             self.end_headers()
             return
-        body = json.dumps({k.lower(): v for k, v in self.headers.items()}).encode()
+        echoed = {k.lower(): v for k, v in self.headers.items()}
+        echoed["x-served-by"] = "a" if self.server.server_address[1] == PORT_A else "b"
+        body = json.dumps(echoed).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -32,7 +39,21 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-servers = [ThreadingHTTPServer(("127.0.0.1", p), Handler) for p in (PORT_A, PORT_B)]
+class DualStackServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+
+
+# Port B also answers on localhost, which may resolve to ::1.
+servers = [DualStackServer(("127.0.0.1", PORT_A), Handler), DualStackServer(("127.0.0.1", PORT_B), Handler)]
+try:
+    import socket
+
+    class V6Server(DualStackServer):
+        address_family = socket.AF_INET6
+
+    servers.append(V6Server(("::1", PORT_B), Handler))
+except OSError:
+    pass
 for s in servers[1:]:
     threading.Thread(target=s.serve_forever, daemon=True).start()
 servers[0].serve_forever()
