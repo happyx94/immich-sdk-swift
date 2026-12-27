@@ -1,8 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.1.2
 
+Still generated from Immich v4.0.1.
+
+- `searchAssetPages(_:)` and `searchSmartPages(_:)` return an async sequence of result pages. They follow
+  `nextCursor` (the `filter`/`orderBy`/`cursor` request shape) or `nextPage` (older flat fields), and stop with
+  `ImmichPagingError` if the server repeats a page token or answers a cursor request with page numbers. `.all()`
+  collects everything.
+- `downloadAsset(id:to:edited:)` writes the original to disk through a temporary file and moves it into place when
+  complete. A short body throws `IncompleteDownloadError` and leaves the destination as it was. Streams on Apple
+  platforms; on Linux URLSession buffers the response.
+- `assetThumbnail(id:size:edited:maxBytes:)` returns a thumbnail, preview or full-size image as `Data`.
 - DocC catalog with a getting started article, for the hosted docs on Swift Package Index.
+
+## 0.1.1
+
+- The default transport drops `x-api-key`, `Authorization`, `Proxy-Authorization` and `Cookie` when a redirect leaves
+  the server's origin. `CredentialStrippingRedirectDelegate` does the same for your own `URLSession`.
+- Swift 6 language mode.
+- Swift Package Index config and Dependabot.
 
 ## 0.1.0
 

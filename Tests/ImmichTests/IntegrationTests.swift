@@ -85,7 +85,82 @@ final class IntegrationTests: XCTestCase {
         let downloaded = try await Data(collecting: original, upTo: 10 << 20)
         XCTAssertEqual(downloaded, data)
 
-        let deleted = try await client.deleteAssets(body: .json(.init(force: true, ids: [up.id])))
+        // Download to disk.
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("integration-\(UUID().uuidString).jpg")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let written = try await client.downloadAsset(id: up.id, to: copy)
+        XCTAssertEqual(written, Int64(data.count))
+        XCTAssertEqual(try Data(contentsOf: copy), data)
+
+        // Two more assets, so paging one per page takes at least three pages.
+        var ids = [up.id]
+        for i in 0..<2 {
+            let extra = try await client.uploadAsset(
+                data: Self.testJPEG(), filename: "integration-\(i).jpg",
+                createdAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(i)))
+            XCTAssertFalse(extra.isDuplicate)
+            ids.append(extra.id)
+        }
+
+        do {
+            try await checkThumbnailsAndPaging(client, ids: ids)
+        } catch {
+            _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
+            throw error
+        }
+
+        let deleted = try await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
         guard case .noContent = deleted else { return XCTFail("delete: \(deleted)") }
+    }
+
+    func checkThumbnailsAndPaging(_ client: Client, ids: [String]) async throws {
+        // Thumbnails come from a background job that runs after metadata extraction, so waiting for them also means
+        // the sort keys used by cursor paging have settled.
+        for id in ids {
+            var thumbnail: Data?
+            var lastError: (any Error)?
+            for _ in 0..<60 {
+                do {
+                    thumbnail = try await client.assetThumbnail(id: id)
+                    break
+                } catch {
+                    lastError = error
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            let thumb = try XCTUnwrap(
+                thumbnail, "no thumbnail for \(id) after 2 minutes: \(String(describing: lastError))")
+            XCTAssertFalse(thumb.isEmpty)
+        }
+
+        // Scope both searches to an album holding just these assets, so other assets on the server don't matter.
+        let album = try await client.createAlbum(
+            body: .json(.init(albumName: "paging", assetIds: ids))
+        ).created.body.json
+
+        var legacyIDs: [String] = []
+        var legacyPages = 0
+        for try await page in client.searchAssetPages(.init(albumIds: [album.id], size: 1)) {
+            XCTAssertLessThanOrEqual(page.count, 1)
+            legacyIDs += page.map(\.id)
+            legacyPages += 1
+            if legacyPages > 10 { break }
+        }
+        XCTAssertEqual(legacyIDs.sorted(), ids.sorted(), "page numbers")
+        XCTAssertGreaterThanOrEqual(legacyPages, 3)
+
+        var cursorQuery = Components.Schemas.MetadataSearchDto(size: 1)
+        cursorQuery.filter = .init(albumIds: .init(any: [album.id]))
+        cursorQuery.orderBy = .init(direction: .asc, field: .fileCreatedAt)
+        var cursorIDs: [String] = []
+        var cursorPages = 0
+        for try await page in client.searchAssetPages(cursorQuery) {
+            XCTAssertLessThanOrEqual(page.count, 1)
+            cursorIDs += page.map(\.id)
+            cursorPages += 1
+            if cursorPages > 10 { break }
+        }
+        XCTAssertEqual(cursorIDs.sorted(), ids.sorted(), "cursor paging")
+        XCTAssertGreaterThanOrEqual(cursorPages, 3)
     }
 }

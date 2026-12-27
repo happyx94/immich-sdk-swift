@@ -7,7 +7,7 @@ Connect with an API key, call endpoints, upload and download assets.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.0"),
+.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.2"),
 ```
 
 Then add `.product(name: "Immich", package: "immich-sdk-swift")` to your target. Pick the release that matches your
@@ -58,12 +58,38 @@ Uploads are multipart, so ``Client`` has helpers that build the body:
 let upload = try await client.uploadAsset(fileURL: URL(fileURLWithPath: "IMG_0001.jpg"))
 print(upload.id, upload.isDuplicate ? "already there" : "created")
 
-let original = try await client.downloadAsset(path: .init(id: upload.id)).ok.body.any
-let data = try await Data(collecting: original, upTo: 100 << 20)
+try await client.downloadAsset(id: upload.id, to: URL(fileURLWithPath: "IMG_0001-copy.jpg"))
+let thumbnail = try await client.assetThumbnail(id: upload.id, size: .preview)
 ```
 
 `uploadAsset(fileURL:isFavorite:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
 ``Client/uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)``.
+
+``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
+into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it
+streams; on Linux, URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you
+need streaming there.
+
+``Client/assetThumbnail(id:size:edited:maxBytes:)`` returns the thumbnail, preview or full-size image as `Data` (WebP
+or JPEG, depending on the server's settings). Immich makes these in a background job, so right after an upload it can
+fail until the job has run.
+
+### Search
+
+Search results come in pages. ``Client/searchAssetPages(_:)`` and ``Client/searchSmartPages(_:)`` return an
+``AssetSearchPages`` sequence that fetches the next page as you iterate:
+
+```swift
+var query = Components.Schemas.MetadataSearchDto(size: 500)
+query.orderBy = .init(direction: .desc, field: .fileCreatedAt)
+for try await page in client.searchAssetPages(query) {
+    for asset in page { print(asset.originalFileName) }
+}
+```
+
+It follows `nextCursor` for the newer request shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat
+fields. The newer shape needs Immich v3.2 for metadata search and v4 for smart search. Leave `cursor` and `page` unset.
+Breaking out of the loop stops paging, and ``AssetSearchPages/all()`` collects every page into one array.
 
 ### Redirects
 

@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.0"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.2"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -35,12 +35,12 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 | v4.0.1 |
+| 0.1.0 to 0.1.2 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
-Versioning while on v0: regenerating for a new Immich release bumps the minor version (0.1.0 to 0.2.0), fixes to the
-hand-written code bump the patch version.
+Versioning while on v0: regenerating for a new Immich release bumps the minor version (0.1.0 to 0.2.0), changes to
+the hand-written code bump the patch version.
 
 ## Usage
 
@@ -63,9 +63,14 @@ for album in albums {
 let upload = try await client.uploadAsset(fileURL: URL(fileURLWithPath: "IMG_0001.jpg"))
 print(upload.id, upload.isDuplicate ? "already there" : "created")
 
-// Download the original.
-let original = try await client.downloadAsset(path: .init(id: upload.id)).ok.body.any
-let data = try await Data(collecting: original, upTo: 100 << 20)
+// Download the original to disk, and a thumbnail into memory.
+try await client.downloadAsset(id: upload.id, to: URL(fileURLWithPath: "IMG_0001-copy.jpg"))
+let thumbnail = try await client.assetThumbnail(id: upload.id, size: .preview)
+
+// Search results come in pages; this fetches them as you go.
+for try await page in client.searchAssetPages(.init(size: 500)) {
+    for asset in page { print(asset.originalFileName) }
+}
 ```
 
 `.ok` and friends throw if the server sent a different status. To handle errors yourself, switch on the output:
@@ -85,7 +90,19 @@ endpoints (`pingServer`, `login`) use `Client(serverURL:)`. `Client` is also ava
 clashes with something in your app.
 
 `uploadAsset(fileURL:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
-`uploadAsset(body:filename:createdAt:)`.
+`uploadAsset(body:filename:createdAt:)`. `downloadAsset(id:to:)` writes to a temporary file next to the destination
+and moves it into place when it's complete, so a failed download never leaves a partial file at the destination. On
+Apple platforms it streams; on Linux, URLSession loads the whole response into memory first, so pass an
+AsyncHTTPClient transport if you need streaming there.
+
+`searchAssetPages(_:)` and `searchSmartPages(_:)` follow Immich's paging for you: `nextCursor` for the newer request
+shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat fields. The newer shape needs Immich v3.2 for
+metadata search and v4 for smart search. Requests go out as you iterate, so stopping the loop stops paging. `.all()`
+collects every page into one array.
+
+`assetThumbnail(id:size:)` wraps `viewAsset` and returns the image bytes (WebP or JPEG, depending on the server's
+settings). Immich makes thumbnails in a background job, so right after an upload it can return an error until that
+job has run.
 
 The API key or token goes out as a header on every request. The default transport follows redirects but drops
 `x-api-key`, `Authorization`, `Proxy-Authorization` and `Cookie` when a redirect leaves the server's origin (scheme,
@@ -110,7 +127,8 @@ working copy of the spec first (see `scripts/prepare-spec.swift`):
 - Binary responses declared as `application/octet-stream` accept any content type. Immich sends the real type
   (`image/jpeg`, `video/mp4`), which the generated client would otherwise reject.
 
-The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates) and `Upload.swift`.
+The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates), `RedirectSafety.swift`, `Upload.swift`,
+`Download.swift` and `Search.swift`.
 
 ## Development
 
