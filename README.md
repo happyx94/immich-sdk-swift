@@ -26,7 +26,7 @@ targets: [
 ```
 
 Needs Swift 6.0 or newer (Xcode 16). macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, or Linux. It also works on
-Android with the official Swift SDK for Android (CI runs the tests on an emulator with Swift 6.4.4). Dependencies
+Android with the official Swift SDK for Android (CI runs the tests on an emulator with Swift 6.4.4 for each release). Dependencies
 are Apple's `swift-openapi-runtime`, `swift-openapi-urlsession` and `swift-http-types`.
 
 ## Versions

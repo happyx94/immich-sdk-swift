@@ -6,6 +6,9 @@
   test server cases. Before, Android was build only.
 - The Android job boots a fresh emulator each run instead of restoring a cached snapshot, which
   had started to hang or fail before the tests ran.
+- The Android emulator tests moved out of CI into their own workflow that runs on release tags and
+  by hand, and the emulator boot is retried up to three times. CI still builds the library and the
+  tests for Android on every push and PR.
 
 ## 0.1.7
 

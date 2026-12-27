@@ -1,0 +1,160 @@
+name: Android
+
+# The emulator on hosted runners is flaky, and a bad boot turns a push red.
+# So the emulator tests run on release tags and by hand. CI still builds the
+# library and the tests for Android on every push and PR.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    name: Android (emulator tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SWIFT: "6.4.4"
+      TOOLCHAIN_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
+      SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+      API_LEVEL: 28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Swift toolchain and Android SDK
+        shell: bash
+        run: |
+          base=https://download.swift.org/swift-$SWIFT-release
+          curl -sSfL -o "$RUNNER_TEMP/tc.tar.gz" "$base/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
+          echo "$TOOLCHAIN_SHA256  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/tc.tar.gz" -C "$RUNNER_TEMP" && rm "$RUNNER_TEMP/tc.tar.gz"
+          bin="$RUNNER_TEMP/swift-$SWIFT-RELEASE-ubuntu24.04/usr/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          sdks="$RUNNER_TEMP/swift-sdks"
+          mkdir -p "$sdks"
+          echo "SWIFT_SDKS=$sdks" >> "$GITHUB_ENV"
+          "$bin/swift" sdk install "$base/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" \
+            --checksum "$SDK_SHA256" --swift-sdks-path "$sdks"
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          v=$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")
+          echo "NDK $v at $ndk"
+          [ "${v%%.*}" -ge 27 ] || { echo "NDK $v is too old, need r27 or newer"; exit 1; }
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          ANDROID_NDK_HOME="$ndk" bash "$sdks/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
+      # No -warnings-as-errors here: the generated code uses fields the spec marks deprecated, same as the Linux job.
+      - name: Build library for arm64
+        run: |
+          swift --version
+          swift build --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android$API_LEVEL
+      - name: Build tests for the x86_64 emulator
+        shell: bash
+        env:
+          TEST_ENV: "REDIRECT_TEST_SERVER=http://127.0.0.1:8091 REDIRECT_TEST_REQUIRED=1"
+          PORTS: "8091 8092"
+        run: |
+          triple=x86_64-unknown-linux-android$API_LEVEL
+          swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple
+          bin=$(swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple --show-bin-path)
+          sdk="$SWIFT_SDKS/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android"
+          pack="$RUNNER_TEMP/android-tests"
+          mkdir -p "$pack"
+          shopt -s nullglob
+          runners=("$bin"/*-test-runner)
+          (( ${#runners[@]} )) || { echo "no test runners in $bin"; exit 1; }
+          echo "${#runners[@]}" > "$RUNNER_TEMP/runner-count"
+          cp -a "${runners[@]}" "$pack"
+          # Test bundles, resource bundles, the Swift runtime and libc++.
+          for f in "$bin"/*.so "$bin"/*.resources "$bin"/*.bundle "$sdk"/swift-resources/usr/lib/swift-x86_64/android/lib*.so \
+            "$sdk"/ndk-sysroot/usr/lib/x86_64-linux-android/libc++_shared.so; do
+            cp -a "$f" "$pack"
+          done
+          ls -l "$pack"
+          {
+            echo 'set -e'
+            for p in $PORTS; do echo "adb reverse tcp:$p tcp:$p"; done
+            echo "adb push '$pack' /data/local/tmp/ > /dev/null"
+            for r in "${runners[@]}"; do
+              # TEST_ENV goes inside single quotes, so its values must not contain one.
+              echo "adb shell 'cd /data/local/tmp/android-tests && $TEST_ENV ./$(basename "$r")'"
+            done
+          } > "$RUNNER_TEMP/run-android-tests.sh"
+          cat "$RUNNER_TEMP/run-android-tests.sh"
+      - name: Start test server
+        run: |
+          nohup python3 -u scripts/redirect_test_server.py 8091 8092 > test-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/echo', timeout=5)" 2>/dev/null && exit 0
+            sleep 1
+          done
+          cat test-server.log; exit 1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run tests on the emulator
+        shell: bash
+        run: |
+          # Boots a cold emulator (no snapshot), runs the tests, then makes sure the emulator is gone.
+          set -u
+          cli="$ANDROID_HOME/cmdline-tools/latest/bin"
+          img="system-images;android-$API_LEVEL;default;x86_64"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          yes | "$cli/sdkmanager" --licenses > /dev/null || true
+          "$cli/sdkmanager" --install emulator platform-tools "$img" 2>&1 | tail -n 5
+          echo no | "$cli/avdmanager" create avd -n test -k "$img" -p "$ANDROID_AVD_HOME/test.avd" --force 2>&1 | tail -n 5
+          printf 'hw.cpu.ncore=2\nhw.ramSize=2048\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server > /dev/null 2>&1
+          emu=""
+          stop() { adb emu kill > /dev/null 2>&1 || true; sleep 3; [ -z "$emu" ] || kill -9 "$emu" 2>/dev/null || true; }
+          # Hosted runners sometimes give us an emulator that never finishes booting.
+          # Retry the boot up to three times. The tests themselves run once.
+          boot() {
+            "$ANDROID_HOME/emulator/emulator" -avd test -no-snapshot -wipe-data -no-window -gpu swiftshader_indirect -noaudio \
+              -no-boot-anim -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            emu=$!
+            local deadline=$((SECONDS + 420))
+            until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+              if [ $SECONDS -ge $deadline ] || ! kill -0 "$emu" 2>/dev/null; then
+                tail -n 40 "$RUNNER_TEMP/emulator.log"; stop; return 1
+              fi
+              sleep 3
+            done
+          }
+          booted=""
+          for attempt in 1 2 3; do
+            if boot; then booted=1; break; fi
+            echo "emulator did not boot (attempt $attempt)"
+            adb kill-server > /dev/null 2>&1 || true
+            adb start-server > /dev/null 2>&1
+          done
+          [ -n "$booted" ] || { echo "emulator did not boot after 3 tries"; exit 1; }
+          echo "booted in ${SECONDS}s (attempt $attempt)"
+          status=0
+          bash -o pipefail -c "bash '$RUNNER_TEMP/run-android-tests.sh' 2>&1 | tee '$RUNNER_TEMP/android-test.log'" || status=$?
+          stop
+          exit $status
+      - name: Check the tests ran
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/android-test.log"
+          if grep -E "Test Case .* failed" "$log"; then echo "tests failed"; exit 1; fi
+          want=$(cat "$RUNNER_TEMP/runner-count")
+          got=$(grep -c "Test Suite 'All tests' passed" "$log" || true)
+          [ "$got" = "$want" ] || { echo "$got of $want test runners passed"; exit 1; }
+          for t in RedirectTests.testCrossOriginRedirectDropsCredentials \
+                   RedirectTests.testSameOriginRedirectKeepsCredentials; do
+            grep -qE "Test Case '([A-Za-z0-9_]+\.)?$t' passed" "$log" || { echo "missing pass: $t"; exit 1; }
+          done
+      - name: Test log
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/android-test.log" || true
+      - name: Test server log
+        if: failure()
+        run: cat test-server.log || true

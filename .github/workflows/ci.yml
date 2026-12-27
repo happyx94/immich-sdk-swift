@@ -46,9 +46,9 @@ jobs:
         run: swift test
 
   android:
-    name: Android (emulator tests)
+    name: Android (build)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
       SWIFT: "6.4.4"
       TOOLCHAIN_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
@@ -116,68 +116,6 @@ jobs:
             done
           } > "$RUNNER_TEMP/run-android-tests.sh"
           cat "$RUNNER_TEMP/run-android-tests.sh"
-      - name: Start test server
-        run: |
-          nohup python3 -u scripts/redirect_test_server.py 8091 8092 > test-server.log 2>&1 &
-          for i in $(seq 1 30); do
-            python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/echo', timeout=5)" 2>/dev/null && exit 0
-            sleep 1
-          done
-          cat test-server.log; exit 1
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Run tests on the emulator
-        shell: bash
-        run: |
-          # Boots a cold emulator (no snapshot), runs the tests, then makes sure the emulator is gone.
-          set -u
-          cli="$ANDROID_HOME/cmdline-tools/latest/bin"
-          img="system-images;android-$API_LEVEL;default;x86_64"
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          yes | "$cli/sdkmanager" --licenses > /dev/null || true
-          "$cli/sdkmanager" --install emulator platform-tools "$img" 2>&1 | tail -n 5
-          echo no | "$cli/avdmanager" create avd -n test -k "$img" -p "$ANDROID_AVD_HOME/test.avd" --force 2>&1 | tail -n 5
-          printf 'hw.cpu.ncore=2\nhw.ramSize=2048\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          adb start-server > /dev/null 2>&1
-          "$ANDROID_HOME/emulator/emulator" -avd test -no-snapshot -no-window -gpu swiftshader_indirect -noaudio \
-            -no-boot-anim -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emu=$!
-          stop() { adb emu kill > /dev/null 2>&1 || true; sleep 3; kill -9 "$emu" 2>/dev/null || true; }
-          deadline=$((SECONDS + 600))
-          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
-            if [ $SECONDS -ge $deadline ] || ! kill -0 "$emu" 2>/dev/null; then
-              echo "emulator did not boot"; tail -n 40 "$RUNNER_TEMP/emulator.log"; stop; exit 1
-            fi
-            sleep 3
-          done
-          echo "booted in ${SECONDS}s"
-          status=0
-          bash -o pipefail -c "bash '$RUNNER_TEMP/run-android-tests.sh' 2>&1 | tee '$RUNNER_TEMP/android-test.log'" || status=$?
-          stop
-          exit $status
-      - name: Check the tests ran
-        shell: bash
-        run: |
-          log="$RUNNER_TEMP/android-test.log"
-          if grep -E "Test Case .* failed" "$log"; then echo "tests failed"; exit 1; fi
-          want=$(cat "$RUNNER_TEMP/runner-count")
-          got=$(grep -c "Test Suite 'All tests' passed" "$log" || true)
-          [ "$got" = "$want" ] || { echo "$got of $want test runners passed"; exit 1; }
-          for t in RedirectTests.testCrossOriginRedirectDropsCredentials \
-                   RedirectTests.testSameOriginRedirectKeepsCredentials; do
-            grep -qE "Test Case '([A-Za-z0-9_]+\.)?$t' passed" "$log" || { echo "missing pass: $t"; exit 1; }
-          done
-      - name: Test log
-        if: failure()
-        run: tail -n 80 "$RUNNER_TEMP/android-test.log" || true
-      - name: Test server log
-        if: failure()
-        run: cat test-server.log || true
 
   generated-code:
     name: Generated code is up to date
