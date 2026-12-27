@@ -38,25 +38,28 @@ extension Client {
     ///
     /// Works in batches of `batchSize`: it reads each file once to compute its SHA-1, asks the server which of those
     /// checksums it already has with one `checkBulkUpload` request, then uploads only the missing files, at most
-    /// `maxConcurrentUploads` at a time. Files the server has are never sent, which is what makes this cheaper than
-    /// calling ``uploadAsset(fileURL:isFavorite:sendChecksum:)`` on each one. Identical files in the same batch are
-    /// sent once; the others report ``UploadMissingResult/Outcome/alreadyOnServer(id:isTrashed:)`` with that asset's
-    /// ID.
+    /// `maxConcurrentUploads` at a time. While one batch is being checked and uploaded, the next batch is hashed, so
+    /// disk and network work overlap; at most two batches are held at once, and files are read in chunks, so memory
+    /// stays bounded. Files the server has are never sent, which is what makes this cheaper than calling
+    /// ``uploadAsset(fileURL:isFavorite:sendChecksum:)`` on each one. Identical files in the same batch are sent once;
+    /// the others report ``UploadMissingResult/Outcome/alreadyOnServer(id:isTrashed:)`` with that asset's ID.
     ///
     /// Each upload works like ``uploadAsset(fileURL:isFavorite:sendChecksum:)``: dates come from the file's
     /// attributes, and a file that was edited or replaced after it was hashed fails with
     /// ``FileChangedDuringUploadError`` instead of going up under the wrong checksum. A problem with one file doesn't
     /// stop the others.
     ///
-    /// Cancelling the task stops after the requests in flight; files not finished by then fail, usually with
-    /// `CancellationError`.
+    /// Cancelling the task stops hashing, sends no further checks and cancels the requests in flight. Files not
+    /// finished by then fail with `CancellationError`, as can a file whose read failed just as the task was cancelled.
     ///
     /// - Parameters:
     ///   - fileURLs: Regular files on disk. Symlinks are followed.
     ///   - isFavorite: Marks uploaded assets as favorites.
     ///   - batchSize: Files hashed and checked per `checkBulkUpload` request. Must be greater than zero.
     ///   - maxConcurrentUploads: Uploads running at the same time. Must be greater than zero.
-    ///   - onResult: Called once per file as soon as its result is known, for progress. Calls don't overlap.
+    ///   - onResult: Called once per file, for progress. Calls don't overlap, and every result of a batch comes
+    ///     before any result of the next one. Within a batch, files that are skipped, rejected or couldn't be read come
+    ///     first, then uploads as they finish.
     /// - Returns: One result per file, in the order of `fileURLs`.
     public func uploadMissing(
         fileURLs: [URL],
@@ -64,6 +67,21 @@ extension Client {
         batchSize: Int = 500,
         maxConcurrentUploads: Int = 2,
         onResult: (@Sendable (UploadMissingResult) -> Void)? = nil
+    ) async -> [UploadMissingResult] {
+        await uploadMissing(
+            fileURLs: fileURLs, isFavorite: isFavorite, batchSize: batchSize,
+            maxConcurrentUploads: maxConcurrentUploads, onResult: onResult,
+            hash: { try await ImmichAPI.sha1Checksum(for: $0) })
+    }
+
+    /// Internal for tests: `hash` lets them see when files are hashed. Library code uses the public overload.
+    func uploadMissing(
+        fileURLs: [URL],
+        isFavorite: Bool,
+        batchSize: Int,
+        maxConcurrentUploads: Int,
+        onResult: (@Sendable (UploadMissingResult) -> Void)?,
+        hash: @escaping @Sendable (UploadFile) async throws -> String
     ) async -> [UploadMissingResult] {
         precondition(batchSize > 0, "batchSize must be greater than zero")
         precondition(maxConcurrentUploads > 0, "maxConcurrentUploads must be greater than zero")
@@ -74,13 +92,26 @@ extension Client {
             onResult?(result)
         }
 
-        var start = 0
-        while start < fileURLs.count, !Task.isCancelled {
-            let end = Swift.min(start + batchSize, fileURLs.count)
-            await uploadMissingBatch(
-                fileURLs, range: start..<end, isFavorite: isFavorite, maxConcurrentUploads: maxConcurrentUploads,
-                onResult: { record($0, $1) })
-            start = end
+        let ranges = stride(from: 0, to: fileURLs.count, by: batchSize).map {
+            $0..<Swift.min($0 + batchSize, fileURLs.count)
+        }
+        if !ranges.isEmpty {
+            var hashed = await Self.hashBatch(fileURLs, range: ranges[0], hash: hash)
+            for position in ranges.indices {
+                if Task.isCancelled { break }
+                guard position + 1 < ranges.count else {
+                    await uploadMissingBatch(
+                        hashed, fileURLs: fileURLs, isFavorite: isFavorite,
+                        maxConcurrentUploads: maxConcurrentUploads, onResult: { record($0, $1) })
+                    break
+                }
+                // Hash the next batch while this one is checked and uploaded. Cancelling the task cancels both.
+                async let next = Self.hashBatch(fileURLs, range: ranges[position + 1], hash: hash)
+                await uploadMissingBatch(
+                    hashed, fileURLs: fileURLs, isFavorite: isFavorite, maxConcurrentUploads: maxConcurrentUploads,
+                    onResult: { record($0, $1) })
+                hashed = await next
+            }
         }
 
         return results.enumerated().map { index, result in
@@ -94,36 +125,62 @@ extension Client {
         var checksum: String
     }
 
-    /// Runs one batch, handing results to `onResult` as they come in. Files left unfinished by cancellation get no
-    /// result here; the caller fills them in.
+    /// One batch after hashing. Files with the same checksum form one group, in input order.
+    private struct HashedBatch: Sendable {
+        var groups: [String: [HashedFile]] = [:]
+        var order: [String] = []
+        /// Files that couldn't be read or hashed.
+        var failures: [Failure] = []
+        /// Set if hashing stopped early because the task was cancelled; the batch is then not used.
+        var cancelled = false
+
+        struct Failure: Sendable {
+            var index: Int
+            var error: any Error
+        }
+    }
+
+    private static func hashBatch(
+        _ fileURLs: [URL], range: Range<Int>, hash: @Sendable (UploadFile) async throws -> String
+    ) async -> HashedBatch {
+        var batch = HashedBatch()
+        for index in range {
+            if Task.isCancelled {
+                batch.cancelled = true
+                return batch
+            }
+            do {
+                let file = try UploadFile(fileURLs[index])
+                let checksum = try await hash(file)
+                if batch.groups[checksum] == nil { batch.order.append(checksum) }
+                batch.groups[checksum, default: []].append(HashedFile(index: index, file: file, checksum: checksum))
+            } catch {
+                if Task.isCancelled {
+                    batch.cancelled = true
+                    return batch
+                }
+                batch.failures.append(.init(index: index, error: error))
+            }
+        }
+        return batch
+    }
+
+    /// Checks and uploads one hashed batch, handing results to `onResult` as they come in. Files left unfinished by
+    /// cancellation get no result here; the caller fills them in.
     private func uploadMissingBatch(
-        _ fileURLs: [URL],
-        range: Range<Int>,
+        _ batch: HashedBatch,
+        fileURLs: [URL],
         isFavorite: Bool,
         maxConcurrentUploads: Int,
         onResult: (Int, UploadMissingResult) -> Void
     ) async {
+        if batch.cancelled || Task.isCancelled { return }
         func failed(_ index: Int, _ checksum: String?, _ error: any Error) {
             onResult(index, UploadMissingResult(fileURL: fileURLs[index], checksum: checksum, outcome: .failed(error)))
         }
-
-        // Hash. Files with the same checksum form one group, in input order.
-        var groups: [String: [HashedFile]] = [:]
-        var order: [String] = []
-        for index in range {
-            if Task.isCancelled { return }
-            do {
-                let file = try UploadFile(fileURLs[index])
-                let checksum = try await ImmichAPI.sha1Checksum(for: file)
-                if groups[checksum] == nil { order.append(checksum) }
-                groups[checksum, default: []].append(HashedFile(index: index, file: file, checksum: checksum))
-            } catch {
-                if Task.isCancelled { return }
-                failed(index, nil, error)
-            }
-        }
+        for failure in batch.failures { failed(failure.index, nil, failure.error) }
+        let groups = batch.groups, order = batch.order
         if order.isEmpty { return }
-
         // Check. The checksum doubles as the item ID, since it's unique within the request.
         let answers: [String: Components.Schemas.AssetBulkUploadCheckResult]
         do {

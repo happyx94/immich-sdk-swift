@@ -102,7 +102,8 @@ is true and `id` is the existing asset). The file is still sent; to avoid that, 
 `sendChecksum: false` to skip the extra read; the server still spots duplicates itself after the upload.
 
 `uploadMissing(fileURLs:)` hashes each file, asks the server which ones it already has with `checkBulkUpload` (500
-files per request by default) and uploads only the rest, two at a time by default. It returns one result per file:
+files per request by default) and uploads only the rest, two at a time by default. The next batch is hashed while
+the current one is checked and uploaded. It returns one result per file:
 `.uploaded(id:)`, `.alreadyOnServer(id:isTrashed:)` or `.failed(error)`. It doesn't throw; if the task is cancelled,
 files it didn't get to come back as `.failed(CancellationError())`. A file that changes after it was hashed fails
 with `FileChangedDuringUploadError` instead of being uploaded.

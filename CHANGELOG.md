@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `uploadMissing(fileURLs:)` hashes the next batch while the current one is checked and uploaded, so reading files
+  and sending them overlap instead of taking turns. At most two batches are held at once. `onResult:` still never
+  overlaps, and every result of a batch still comes before the next batch's.
 - CI runs the tests on an Android emulator (x86_64, API 28, Swift 6.4.4), including the local
   test server cases. Before, Android was build only.
 - The Android job boots a fresh emulator each run instead of restoring a cached snapshot, which

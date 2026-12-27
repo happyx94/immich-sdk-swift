@@ -21,6 +21,8 @@ actor LibraryTransport: ClientTransport {
     /// If set, uploads are answered with this status after the body is read.
     var uploadStatus: Int?
     var uploadDelay: UInt64 = 0
+    /// While true, uploads wait (for at most 10 s) before reading the body.
+    var holdUploads = false
     var onCheck: (@Sendable () -> Void)?
     var onUpload: (@Sendable () -> Void)?
 
@@ -66,6 +68,11 @@ actor LibraryTransport: ClientTransport {
             maxInFlight = max(maxInFlight, inFlight)
             defer { inFlight -= 1 }
             onUpload?()
+            var held = 0
+            while holdUploads, held < 1000 {
+                held += 1
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
             if uploadDelay > 0 { try await Task.sleep(nanoseconds: uploadDelay) }
             let data = try await Data(collecting: body!, upTo: 1 << 24)
             let checksum = request.headerFields[HTTPField.Name("x-immich-checksum")!]
@@ -104,6 +111,22 @@ final class ResultLog: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return urls
+    }
+}
+
+/// Collects names from concurrent code.
+final class Flags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: [String] = []
+    func add(_ name: String) {
+        lock.lock()
+        names.append(name)
+        lock.unlock()
+    }
+    var all: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return names
     }
 }
 
@@ -376,6 +399,93 @@ final class UploadMissingTests: XCTestCase {
             }
         }
         XCTAssertGreaterThanOrEqual(cancelled, 5)
+    }
+
+    func testHashesTheNextBatchWhileUploading() async throws {
+        let transport = LibraryTransport()
+        await transport.set { $0.holdUploads = true }
+        let urls = try (0..<4).map { try file("\($0).jpg", "pipelined \($0)") }
+        let duringUpload = Flags()
+        let results = await client(transport).uploadMissing(
+            fileURLs: urls, isFavorite: false, batchSize: 2, maxConcurrentUploads: 2, onResult: nil,
+            hash: { file in
+                let name = file.url.lastPathComponent
+                if name == "2.jpg" || name == "3.jpg" {
+                    // Batch 1's uploads are held, so they are still in flight unless hashing waited for them.
+                    var waited = 0
+                    while await transport.inFlight == 0, waited < 500 {
+                        waited += 1
+                        try await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    if await transport.inFlight > 0 { duringUpload.add(name) }
+                }
+                if name == "3.jpg" { await transport.set { $0.holdUploads = false } }
+                return try await ImmichAPI.sha1Checksum(for: file)
+            })
+        for result in results {
+            guard case .uploaded = result.outcome else { return XCTFail("\(result.fileURL): \(result.outcome)") }
+        }
+        // Batch 2 is hashed while batch 1 uploads; batch 1 is hashed before anything is in flight.
+        XCTAssertEqual(Set(duringUpload.all), ["2.jpg", "3.jpg"])
+        let checks = await transport.checks
+        XCTAssertEqual(checks.map(\.count), [2, 2])
+    }
+
+    func testResultsComeBatchByBatch() async throws {
+        let transport = LibraryTransport()
+        await transport.set { $0.uploadDelay = 50_000_000 }
+        let urls = [
+            try file("a.jpg", "batch one a"),
+            try file("b.jpg", "batch one b"),
+            directory.appendingPathComponent("gone.jpg"),
+            try file("c.jpg", "batch two c"),
+            try file("d.jpg", "batch three d"),
+        ]
+        let log = ResultLog()
+        let results = await client(transport).uploadMissing(
+            fileURLs: urls, batchSize: 2, maxConcurrentUploads: 2, onResult: { log.add($0.fileURL) })
+        XCTAssertEqual(results.map(\.fileURL), urls)
+        let seen = log.all
+        XCTAssertEqual(seen.count, urls.count)
+        // Each batch's results come before the next batch's, and a read error comes before its batch's uploads.
+        XCTAssertEqual(Set(seen[0..<2]), Set(urls[0..<2]))
+        XCTAssertEqual(Array(seen[2..<5]), Array(urls[2..<5]))
+        guard case .failed = results[2].outcome else { return XCTFail("gone: \(results[2].outcome)") }
+    }
+
+    func testCancellationStopsHashingAhead() async throws {
+        let transport = LibraryTransport()
+        await transport.set { $0.uploadDelay = 200_000_000 }
+        let urls = try (0..<9).map { try file("\($0).jpg", "ahead \($0)") }
+        let hashed = Flags()
+        let client = client(transport)
+        let task = Task {
+            await client.uploadMissing(
+                fileURLs: urls, isFavorite: false, batchSize: 3, maxConcurrentUploads: 1, onResult: nil,
+                hash: { file in
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                    hashed.add(file.url.lastPathComponent)
+                    return try await ImmichAPI.sha1Checksum(for: file)
+                })
+        }
+        for _ in 0..<200 {
+            if await transport.inFlight > 0 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let before = hashed.all.count
+        task.cancel()
+        let results = await task.value
+        XCTAssertEqual(results.map(\.fileURL), urls)
+        let checks = await transport.checks
+        XCTAssertEqual(checks.count, 1)
+        // At most the file being hashed right at the cancel is counted after it.
+        XCTAssertLessThanOrEqual(hashed.all.count, before + 1, "kept hashing after the cancel")
+        XCTAssertLessThan(hashed.all.count, 9)
+        for result in results.dropFirst(3) {
+            guard case .failed(let error) = result.outcome, error is CancellationError else {
+                return XCTFail("\(result.fileURL.lastPathComponent): \(result.outcome)")
+            }
+        }
     }
 
     func testEmptyInput() async {
