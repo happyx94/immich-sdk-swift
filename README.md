@@ -12,7 +12,7 @@ immich-sdk-swift by Lu Labs, maintained by [@happyx94](https://github.com/happyx
 endorsed by the Immich project or FUTO.
 
 Most Swift apps for Immich hand-write the few endpoints they need. This is the whole API, typed, async/await, plus a
-small layer for auth, Immich's date format and uploads. It runs on Apple platforms and Linux, and builds for Android.
+small layer for auth, Immich's date format and uploads. It runs on Apple platforms, Linux and Android.
 
 ## Install
 
@@ -25,8 +25,8 @@ targets: [
 ]
 ```
 
-Needs Swift 6.0 or newer (Xcode 16). macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, or Linux. It also builds for
-Android with the official Swift SDK for Android (CI checks Swift 6.4.4; tests don't run there yet). Dependencies
+Needs Swift 6.0 or newer (Xcode 16). macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, or Linux. It also works on
+Android with the official Swift SDK for Android (CI runs the tests on an emulator with Swift 6.4.4). Dependencies
 are Apple's `swift-openapi-runtime`, `swift-openapi-urlsession` and `swift-http-types`.
 
 ## Versions

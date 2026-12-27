@@ -46,13 +46,14 @@ jobs:
         run: swift test
 
   android:
-    name: Android (build only)
+    name: Android (emulator tests)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       SWIFT: "6.4.4"
       TOOLCHAIN_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
       SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+      API_LEVEL: 28
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,12 +79,101 @@ jobs:
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           ANDROID_NDK_HOME="$ndk" bash "$sdks/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
       # No -warnings-as-errors here: the generated code uses fields the spec marks deprecated, same as the Linux job.
-      - name: Build library
+      - name: Build library for arm64
         run: |
           swift --version
-          swift build --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28
-      - name: Build tests
-        run: swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28
+          swift build --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android$API_LEVEL
+      - name: Build tests for the x86_64 emulator
+        shell: bash
+        env:
+          TEST_ENV: "REDIRECT_TEST_SERVER=http://127.0.0.1:8091 REDIRECT_TEST_REQUIRED=1"
+          PORTS: "8091 8092"
+        run: |
+          triple=x86_64-unknown-linux-android$API_LEVEL
+          swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple
+          bin=$(swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple --show-bin-path)
+          sdk="$SWIFT_SDKS/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android"
+          pack="$RUNNER_TEMP/android-tests"
+          mkdir -p "$pack"
+          shopt -s nullglob
+          runners=("$bin"/*-test-runner)
+          (( ${#runners[@]} )) || { echo "no test runners in $bin"; exit 1; }
+          echo "${#runners[@]}" > "$RUNNER_TEMP/runner-count"
+          cp -a "${runners[@]}" "$pack"
+          # Test bundles, resource bundles, the Swift runtime and libc++.
+          for f in "$bin"/*.so "$bin"/*.resources "$bin"/*.bundle "$sdk"/swift-resources/usr/lib/swift-x86_64/android/lib*.so \
+            "$sdk"/ndk-sysroot/usr/lib/x86_64-linux-android/libc++_shared.so; do
+            cp -a "$f" "$pack"
+          done
+          ls -l "$pack"
+          {
+            echo 'set -e'
+            for p in $PORTS; do echo "adb reverse tcp:$p tcp:$p"; done
+            echo "adb push '$pack' /data/local/tmp/ > /dev/null"
+            for r in "${runners[@]}"; do
+              # TEST_ENV goes inside single quotes, so its values must not contain one.
+              echo "adb shell 'cd /data/local/tmp/android-tests && $TEST_ENV ./$(basename "$r")'"
+            done
+          } > "$RUNNER_TEMP/run-android-tests.sh"
+          cat "$RUNNER_TEMP/run-android-tests.sh"
+      - name: Start test server
+        run: |
+          nohup python3 -u scripts/redirect_test_server.py 8091 8092 > test-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/echo', timeout=5)" 2>/dev/null && exit 0
+            sleep 1
+          done
+          cat test-server.log; exit 1
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Emulator cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: avd-cache
+        with:
+          path: |
+            ~/.android/avd/*
+            ~/.android/adb*
+          key: avd-${{ env.API_LEVEL }}-default-x86_64-v1
+      - name: Create emulator snapshot
+        if: steps.avd-cache.outputs.cache-hit != 'true'
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: false
+          script: echo "snapshot created"
+      - name: Run tests on the emulator
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ env.API_LEVEL }}
+          arch: x86_64
+          force-avd-creation: false
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: bash -o pipefail -c "bash $RUNNER_TEMP/run-android-tests.sh 2>&1 | tee $RUNNER_TEMP/android-test.log"
+      - name: Check the tests ran
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/android-test.log"
+          if grep -E "Test Case .* failed" "$log"; then echo "tests failed"; exit 1; fi
+          want=$(cat "$RUNNER_TEMP/runner-count")
+          got=$(grep -c "Test Suite 'All tests' passed" "$log" || true)
+          [ "$got" = "$want" ] || { echo "$got of $want test runners passed"; exit 1; }
+          for t in RedirectTests.testCrossOriginRedirectDropsCredentials \
+                   RedirectTests.testSameOriginRedirectKeepsCredentials; do
+            grep -qE "Test Case '([A-Za-z0-9_]+\.)?$t' passed" "$log" || { echo "missing pass: $t"; exit 1; }
+          done
+      - name: Test log
+        if: failure()
+        run: tail -n 80 "$RUNNER_TEMP/android-test.log" || true
+      - name: Test server log
+        if: failure()
+        run: cat test-server.log || true
 
   generated-code:
     name: Generated code is up to date

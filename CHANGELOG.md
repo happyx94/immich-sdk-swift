@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- CI runs the tests on an Android emulator (x86_64, API 28, Swift 6.4.4), including the local
+  test server cases. Before, Android was build only.
+
 ## 0.1.7
 
 Still generated from Immich v4.0.1.
