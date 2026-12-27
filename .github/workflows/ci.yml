@@ -136,9 +136,12 @@ jobs:
           set -u
           cli="$ANDROID_HOME/cmdline-tools/latest/bin"
           img="system-images;android-$API_LEVEL;default;x86_64"
-          "$cli/sdkmanager" --install emulator platform-tools "$img" > /dev/null
-          echo no | "$cli/avdmanager" create avd -n test -k "$img" --force > /dev/null
-          printf 'hw.cpu.ncore=2\nhw.ramSize=2048\n' >> "$HOME/.android/avd/test.avd/config.ini"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          yes | "$cli/sdkmanager" --licenses > /dev/null || true
+          "$cli/sdkmanager" --install emulator platform-tools "$img" 2>&1 | tail -n 5
+          echo no | "$cli/avdmanager" create avd -n test -k "$img" -p "$ANDROID_AVD_HOME/test.avd" --force 2>&1 | tail -n 5
+          printf 'hw.cpu.ncore=2\nhw.ramSize=2048\n' >> "$ANDROID_AVD_HOME/test.avd/config.ini"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           adb start-server > /dev/null 2>&1
           "$ANDROID_HOME/emulator/emulator" -avd test -no-snapshot -no-window -gpu swiftshader_indirect -noaudio \
