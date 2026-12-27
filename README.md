@@ -96,6 +96,12 @@ AsyncHTTPClient transport there for large videos. To choose the file name or dat
 `ImmichAPI.fileBody(at:)` to `uploadAsset(body:filename:createdAt:)`. If the file changes size mid-upload, the
 upload throws `FileChangedDuringUploadError` rather than sending part of it.
 
+Before sending, `uploadAsset(fileURL:)` reads the file once to compute its SHA-1 and sends it as `x-immich-checksum`.
+If the server already has that file, it skips storing and processing it and answers with a duplicate (`isDuplicate`
+is true and `id` is the existing asset). The file is still sent; to avoid sending files the server has, ask
+`checkBulkUpload` first, using `ImmichAPI.sha1Checksum(of:)` for each file. Pass `sendChecksum: false` to skip the
+extra read; the server still spots duplicates itself after the upload.
+
 `downloadAsset(id:to:)` writes to a temporary file next to the destination and moves it into place when it's complete,
 so a failed download never leaves a partial file at the destination. On Apple platforms it streams; on Linux,
 URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you need streaming
@@ -135,7 +141,7 @@ working copy of the spec first (see `scripts/prepare-spec.swift`):
   (`image/jpeg`, `video/mp4`), which the generated client would otherwise reject.
 
 The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates), `RedirectSafety.swift`, `Upload.swift`,
-`Download.swift` and `Search.swift`.
+`FileBody.swift`, `Checksum.swift`, `Download.swift` and `Search.swift`.
 
 ## Development
 

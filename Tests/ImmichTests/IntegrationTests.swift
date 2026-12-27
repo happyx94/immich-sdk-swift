@@ -71,9 +71,27 @@ final class IntegrationTests: XCTestCase {
         XCTAssertTrue(again.isDuplicate)
         XCTAssertEqual(again.id, up.id)
 
+        // Different bytes with the first file's checksum: the server answers from the header alone, which shows the
+        // header is sent and used.
+        let checksum = try await ImmichAPI.sha1Checksum(of: file)
+        let other = Self.testJPEG()
+        XCTAssertNotEqual(other, data)
+        let byHeader = try await client.uploadAsset(
+            data: other, filename: "other.jpg", createdAt: Date(), checksum: checksum)
+        XCTAssertTrue(byHeader.isDuplicate)
+        XCTAssertEqual(byHeader.id, up.id)
+
+        // Without the header the server finds the duplicate itself after the upload.
+        let noHeader = try await client.uploadAsset(fileURL: file, sendChecksum: false)
+        XCTAssertTrue(noHeader.isDuplicate)
+        XCTAssertEqual(noHeader.id, up.id)
+
         let info = try await client.getAssetInfo(path: .init(id: up.id)).ok.body.json
         XCTAssertEqual(info.originalFileName, "integration.jpg")
         XCTAssertEqual(info._type, .image)
+        // The server stores the SHA-1 base64 encoded; it should match ours.
+        let stored = try XCTUnwrap(Data(base64Encoded: info.checksum))
+        XCTAssertEqual(stored.map { String(format: "%02x", $0) }.joined(), checksum)
 
         let album = try await client.createAlbum(
             body: .json(.init(albumName: "integration", assetIds: [up.id]))

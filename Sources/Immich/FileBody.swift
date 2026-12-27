@@ -31,6 +31,8 @@ struct UploadFile {
     let size: Int64
     let created: Date
     let modified: Date
+    /// The inode, where the platform reports one, to spot a file replaced by rename.
+    let fileNumber: UInt64?
 
     init(_ fileURL: URL) throws {
         // attributesOfItem doesn't follow symlinks, so resolve them first.
@@ -46,6 +48,16 @@ struct UploadFile {
         self.size = size
         modified = attributes[.modificationDate] as? Date ?? Date()
         created = attributes[.creationDate] as? Date ?? modified
+        fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+    }
+
+    /// Throws ``FileChangedDuringUploadError`` if the file's size, modification date or inode differ from when this
+    /// was read.
+    func checkUnchanged() throws {
+        let now = try UploadFile(url)
+        guard now.size == size, now.modified == modified, now.fileNumber == fileNumber else {
+            throw FileChangedDuringUploadError(path: url.path, expected: size)
+        }
     }
 }
 
@@ -59,7 +71,8 @@ public struct NotARegularFileError: Error, Sendable, Hashable, CustomStringConve
     }
 }
 
-/// Thrown while uploading from a file whose size changed after the upload started.
+/// Thrown while uploading from a file that changed after the upload started: its size changed while it was read, or
+/// it was edited or replaced between the checksum read and the upload.
 public struct FileChangedDuringUploadError: Error, Sendable, Hashable, CustomStringConvertible {
     /// The path that was passed in.
     public var path: String
@@ -67,7 +80,7 @@ public struct FileChangedDuringUploadError: Error, Sendable, Hashable, CustomStr
     public var expected: Int64
 
     public var description: String {
-        "\(path) changed size during upload (expected \(expected) bytes)"
+        "\(path) changed while being read for upload (expected \(expected) bytes)"
     }
 }
 

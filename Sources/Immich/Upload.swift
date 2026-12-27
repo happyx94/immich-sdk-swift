@@ -20,25 +20,34 @@ extension Client {
     ///   - createdAt: When the photo or video was taken or created.
     ///   - modifiedAt: When the file was last modified. Defaults to `createdAt`.
     ///   - isFavorite: Marks the asset as a favorite.
+    ///   - checksum: The file's SHA-1, hex or base64 encoded, sent as `x-immich-checksum`. If the server already has
+    ///     an asset with that checksum, it skips storing and processing this upload and answers with a duplicate of
+    ///     that asset, so the value must really be this file's: use `ImmichAPI.sha1Checksum(of:)`. Without it the
+    ///     server still spots duplicates itself after the upload. The body is sent either way; to avoid sending
+    ///     files the server has, ask `checkBulkUpload(body:)` first.
     public func uploadAsset(
         data: Data,
         filename: String,
         createdAt: Date,
         modifiedAt: Date? = nil,
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        checksum: String? = nil
     ) async throws -> UploadResult {
         try await uploadAsset(
             body: HTTPBody(data), filename: filename, createdAt: createdAt, modifiedAt: modifiedAt,
-            isFavorite: isFavorite)
+            isFavorite: isFavorite, checksum: checksum)
     }
 
     /// Uploads a photo or video from an `HTTPBody`, so large files can be streamed instead of loaded into memory.
+    ///
+    /// `checksum` works as in ``uploadAsset(data:filename:createdAt:modifiedAt:isFavorite:checksum:)``.
     public func uploadAsset(
         body: HTTPBody,
         filename: String,
         createdAt: Date,
         modifiedAt: Date? = nil,
-        isFavorite: Bool = false
+        isFavorite: Bool = false,
+        checksum: String? = nil
     ) async throws -> UploadResult {
         let dates = ImmichDateTranscoder()
         var parts: [Components.Schemas.AssetMediaCreateDto] = [
@@ -51,7 +60,9 @@ extension Client {
             parts.append(.isFavorite(.init(payload: .init(body: HTTPBody("true")))))
         }
 
-        let output = try await uploadAsset(body: .multipartForm(.init(parts)))
+        let output = try await uploadAsset(
+            headers: .init(xImmichChecksum: checksum),
+            body: .multipartForm(.init(parts)))
         switch output {
         case .created(let created):
             let body = try created.body.json
@@ -72,16 +83,33 @@ extension Client {
     /// are followed and the file name is taken from `fileURL`. Throws ``NotARegularFileError`` for a directory or
     /// other non-regular file, and ``FileChangedDuringUploadError`` if the file changes size during the upload.
     ///
+    /// Before sending, it reads the file once to compute its SHA-1 and sends that as `x-immich-checksum`. If the
+    /// server already has the file, it skips storing and processing it and answers with a duplicate
+    /// (``UploadResult/isDuplicate``) of the existing asset. The file must not be edited during the call: if it
+    /// changes between the checksum read and the upload, this throws ``FileChangedDuringUploadError``. Pass
+    /// `sendChecksum: false` to skip the extra read, for example for a huge video you know is new; the server still
+    /// spots duplicates itself after the upload.
+    ///
     /// To set the file name or dates yourself, pass ``ImmichAPI/fileBody(at:chunkSize:)`` to
-    /// ``uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)``.
-    public func uploadAsset(fileURL: URL, isFavorite: Bool = false) async throws -> UploadResult {
+    /// ``uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:checksum:)``.
+    public func uploadAsset(fileURL: URL, isFavorite: Bool = false, sendChecksum: Bool = true) async throws
+        -> UploadResult
+    {
         let file = try UploadFile(fileURL)
+        var checksum: String?
+        if sendChecksum {
+            checksum = try await ImmichAPI.sha1Checksum(for: file)
+            // Same size isn't enough: a file rewritten in place would go up under the old checksum, and the server
+            // could drop it as a duplicate of the old content.
+            try file.checkUnchanged()
+        }
         return try await uploadAsset(
             body: ImmichAPI.fileBody(for: file),
             filename: fileURL.lastPathComponent,
             createdAt: file.created,
             modifiedAt: file.modified,
-            isFavorite: isFavorite)
+            isFavorite: isFavorite,
+            checksum: checksum)
     }
 }
 

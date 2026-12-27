@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.6
+
+Still generated from Immich v4.0.1.
+
+- `uploadAsset(fileURL:)` sends the file's SHA-1 as `x-immich-checksum`, so the server can skip storing and
+  processing a file it already has and answer with a duplicate. It reads the file once before the upload for that;
+  pass `sendChecksum: false` to skip it. If the file is edited or replaced between that read and the upload, it throws
+  `FileChangedDuringUploadError`.
+- `uploadAsset(data:...)` and `uploadAsset(body:...)` take an optional `checksum:` (hex or base64 SHA-1).
+- `ImmichAPI.sha1Checksum(of:)` for a file (read in chunks) or `Data`, for example for `checkBulkUpload`, which tells
+  you which files are new before you send any.
+- SHA-1 comes from CryptoKit on Apple platforms and a small built-in implementation on Linux and Android, so there
+  is no new dependency.
+- The new trailing parameters have defaults, so calls compile as before. Function references and DocC links that
+  spell out the old signatures need the new labels.
+
 ## 0.1.5
 
 Still generated from Immich v4.0.1.
