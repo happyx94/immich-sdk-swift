@@ -99,13 +99,20 @@ extension Client {
         var checksum: String?
         if sendChecksum {
             checksum = try await ImmichAPI.sha1Checksum(for: file)
-            // Same size isn't enough: a file rewritten in place would go up under the old checksum, and the server
-            // could drop it as a duplicate of the old content.
+        }
+        return try await uploadAsset(file: file, checksum: checksum, isFavorite: isFavorite)
+    }
+
+    /// Uploads a file whose checksum, if any, was computed from `file`. With a checksum, the file must be unchanged
+    /// since: same size isn't enough, because a file rewritten in place would go up under the old checksum and the
+    /// server could drop it as a duplicate of the old content.
+    func uploadAsset(file: UploadFile, checksum: String?, isFavorite: Bool) async throws -> UploadResult {
+        if checksum != nil {
             try file.checkUnchanged()
         }
         return try await uploadAsset(
-            body: ImmichAPI.fileBody(for: file),
-            filename: fileURL.lastPathComponent,
+            body: ImmichAPI.fileBody(for: file, verify: checksum != nil),
+            filename: file.url.lastPathComponent,
             createdAt: file.created,
             modifiedAt: file.modified,
             isFavorite: isFavorite,

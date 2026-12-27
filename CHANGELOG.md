@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.7
+
+Still generated from Immich v4.0.1.
+
+- `uploadMissing(fileURLs:)` uploads only the files the server doesn't have yet. It hashes each file, asks
+  `checkBulkUpload` in batches of 500 (`batchSize:`) and uploads the rest two at a time (`maxConcurrentUploads:`).
+  Each file gets a result: `.uploaded(id:)`, `.alreadyOnServer(id:isTrashed:)` or `.failed(error)`. Files with the
+  same contents are uploaded once, and a server error fails the whole group instead of sending the same bytes
+  again. `onResult:` reports each file as it finishes.
+- A file that changes between hashing and upload fails with `FileChangedDuringUploadError` instead of being sent.
+- `uploadAsset(fileURL:)` with the checksum on now also checks, once the file has been read, that it wasn't replaced
+  by another file with the same size and date while it was sent.
+- Cancelling the task stops it; files it didn't get to come back as `.failed(CancellationError())`.
+- `UploadRejectedError` for files the server turns down for a reason other than a duplicate, such as
+  `unsupported-format`.
+
 ## 0.1.6
 
 Still generated from Immich v4.0.1.

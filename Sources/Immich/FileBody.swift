@@ -15,10 +15,12 @@ extension ImmichAPI {
         fileBody(for: try UploadFile(fileURL), chunkSize: chunkSize)
     }
 
-    static func fileBody(for file: UploadFile, chunkSize: Int = 256 * 1024) -> HTTPBody {
+    /// With `verify`, each read of the body also checks at the end that the path still points at the same file, with
+    /// the same modification date, as `file`. That catches a file replaced by rename after `file` was read.
+    static func fileBody(for file: UploadFile, verify: Bool = false, chunkSize: Int = 256 * 1024) -> HTTPBody {
         precondition(chunkSize > 0, "chunkSize must be greater than zero")
         return HTTPBody(
-            FileChunks(url: file.url, size: file.size, chunkSize: chunkSize),
+            FileChunks(url: file.url, size: file.size, chunkSize: chunkSize, expected: verify ? file : nil),
             length: .known(file.size),
             iterationBehavior: .multiple)
     }
@@ -94,23 +96,27 @@ struct FileChunks: AsyncSequence, Sendable {
     let url: URL
     let size: Int64
     let chunkSize: Int
+    /// If set, checked with ``UploadFile/checkUnchanged()`` once the whole file has been read.
+    var expected: UploadFile?
 
     func makeAsyncIterator() -> Iterator {
-        Iterator(url: url, size: size, chunkSize: chunkSize)
+        Iterator(url: url, size: size, chunkSize: chunkSize, expected: expected)
     }
 
     final class Iterator: AsyncIteratorProtocol {
         private let url: URL
         private let size: Int64
         private let chunkSize: Int
+        private let expected: UploadFile?
         private var handle: FileHandle?
         private var remaining: Int64
         private var finished = false
 
-        init(url: URL, size: Int64, chunkSize: Int) {
+        init(url: URL, size: Int64, chunkSize: Int, expected: UploadFile?) {
             self.url = url
             self.size = size
             self.chunkSize = chunkSize
+            self.expected = expected
             self.remaining = size
         }
 
@@ -135,6 +141,7 @@ struct FileChunks: AsyncSequence, Sendable {
                 finished = true
                 self.handle = nil
                 try handle.close()
+                try expected?.checkUnchanged()
                 return nil
             }
 

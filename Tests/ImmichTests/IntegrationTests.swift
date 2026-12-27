@@ -86,6 +86,32 @@ final class IntegrationTests: XCTestCase {
         XCTAssertTrue(noHeader.isDuplicate)
         XCTAssertEqual(noHeader.id, up.id)
 
+        // uploadMissing skips the file the server has and sends only the new one.
+        let newDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("integration-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: newDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: newDirectory) }
+        let newFile = newDirectory.appendingPathComponent("integration-new.jpg")
+        try Self.testJPEG().write(to: newFile)
+        let missing = await client.uploadMissing(fileURLs: [file, newFile])
+        guard case .alreadyOnServer(up.id, false) = missing[0].outcome else {
+            return XCTFail("uploadMissing on the uploaded file: \(missing[0].outcome)")
+        }
+        guard case .uploaded(let newID) = missing[1].outcome, newID != up.id else {
+            return XCTFail("uploadMissing on the new file: \(missing[1].outcome)")
+        }
+        addTeardownBlock {
+            _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: [newID])))
+        }
+        let newInfo = try await client.getAssetInfo(path: .init(id: newID)).ok.body.json
+        XCTAssertEqual(newInfo.originalFileName, "integration-new.jpg")
+        let rerun = await client.uploadMissing(fileURLs: [file, newFile])
+        guard case .alreadyOnServer(up.id, false) = rerun[0].outcome,
+            case .alreadyOnServer(newID, false) = rerun[1].outcome
+        else {
+            return XCTFail("second uploadMissing: \(rerun.map(\.outcome))")
+        }
+
         let info = try await client.getAssetInfo(path: .init(id: up.id)).ok.body.json
         XCTAssertEqual(info.originalFileName, "integration.jpg")
         XCTAssertEqual(info._type, .image)

@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.5"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.7"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.5 | v4.0.1 |
+| 0.1.0 to 0.1.7 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -98,9 +98,23 @@ upload throws `FileChangedDuringUploadError` rather than sending part of it.
 
 Before sending, `uploadAsset(fileURL:)` reads the file once to compute its SHA-1 and sends it as `x-immich-checksum`.
 If the server already has that file, it skips storing and processing it and answers with a duplicate (`isDuplicate`
-is true and `id` is the existing asset). The file is still sent; to avoid sending files the server has, ask
-`checkBulkUpload` first, using `ImmichAPI.sha1Checksum(of:)` for each file. Pass `sendChecksum: false` to skip the
-extra read; the server still spots duplicates itself after the upload.
+is true and `id` is the existing asset). The file is still sent; to avoid that, use `uploadMissing`. Pass
+`sendChecksum: false` to skip the extra read; the server still spots duplicates itself after the upload.
+
+`uploadMissing(fileURLs:)` hashes each file, asks the server which ones it already has with `checkBulkUpload` (500
+files per request by default) and uploads only the rest, two at a time by default. It returns one result per file:
+`.uploaded(id:)`, `.alreadyOnServer(id:isTrashed:)` or `.failed(error)`. It doesn't throw; if the task is cancelled,
+files it didn't get to come back as `.failed(CancellationError())`. A file that changes after it was hashed fails
+with `FileChangedDuringUploadError` instead of being uploaded.
+
+```swift
+let results = await client.uploadMissing(fileURLs: urls)
+for result in results {
+    if case .failed(let error) = result.outcome {
+        print(result.fileURL.lastPathComponent, error)
+    }
+}
+```
 
 `downloadAsset(id:to:)` writes to a temporary file next to the destination and moves it into place when it's complete,
 so a failed download never leaves a partial file at the destination. On Apple platforms it streams; on Linux,

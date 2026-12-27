@@ -7,7 +7,7 @@ Connect with an API key, call endpoints, upload and download assets.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.5"),
+.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.7"),
 ```
 
 Then add `.product(name: "Immich", package: "immich-sdk-swift")` to your target. Pick the release that matches your
@@ -69,8 +69,10 @@ so pass an AsyncHTTPClient transport there for large videos. To set the file nam
 
 ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:)`` also reads the file once beforehand for its SHA-1 and sends
 that as `x-immich-checksum`, so a server that already has the file skips storing it and answers with a duplicate.
-Pass `sendChecksum: false` to skip the extra read. To avoid sending files the server has at all, pass
-`ImmichAPI.sha1Checksum(of:)` values to `checkBulkUpload` first.
+Pass `sendChecksum: false` to skip the extra read. To avoid sending files the server has at all, use
+``Client/uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:)``. It hashes the files, asks
+`checkBulkUpload` which ones are new and uploads only those, a few at a time, returning one
+``Client/UploadMissingResult`` per file.
 
 ``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
 into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it
