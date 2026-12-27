@@ -129,33 +129,34 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Emulator cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: avd-cache
-        with:
-          path: |
-            ~/.android/avd/*
-            ~/.android/adb*
-          key: avd-${{ env.API_LEVEL }}-default-x86_64-v1
-      - name: Create emulator snapshot
-        if: steps.avd-cache.outputs.cache-hit != 'true'
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: ${{ env.API_LEVEL }}
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: false
-          script: echo "snapshot created"
       - name: Run tests on the emulator
-        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: ${{ env.API_LEVEL }}
-          arch: x86_64
-          force-avd-creation: false
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          disable-animations: true
-          script: bash -o pipefail -c "bash $RUNNER_TEMP/run-android-tests.sh 2>&1 | tee $RUNNER_TEMP/android-test.log"
+        shell: bash
+        run: |
+          # Boots a cold emulator (no snapshot), runs the tests, then makes sure the emulator is gone.
+          set -u
+          cli="$ANDROID_HOME/cmdline-tools/latest/bin"
+          img="system-images;android-$API_LEVEL;default;x86_64"
+          "$cli/sdkmanager" --install emulator platform-tools "$img" > /dev/null
+          echo no | "$cli/avdmanager" create avd -n test -k "$img" --force > /dev/null
+          printf 'hw.cpu.ncore=2\nhw.ramSize=2048\n' >> "$HOME/.android/avd/test.avd/config.ini"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server > /dev/null 2>&1
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-snapshot -no-window -gpu swiftshader_indirect -noaudio \
+            -no-boot-anim -camera-back none -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emu=$!
+          stop() { adb emu kill > /dev/null 2>&1 || true; sleep 3; kill -9 "$emu" 2>/dev/null || true; }
+          deadline=$((SECONDS + 600))
+          until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do
+            if [ $SECONDS -ge $deadline ] || ! kill -0 "$emu" 2>/dev/null; then
+              echo "emulator did not boot"; tail -n 40 "$RUNNER_TEMP/emulator.log"; stop; exit 1
+            fi
+            sleep 3
+          done
+          echo "booted in ${SECONDS}s"
+          status=0
+          bash -o pipefail -c "bash '$RUNNER_TEMP/run-android-tests.sh' 2>&1 | tee '$RUNNER_TEMP/android-test.log'" || status=$?
+          stop
+          exit $status
       - name: Check the tests ran
         shell: bash
         run: |
