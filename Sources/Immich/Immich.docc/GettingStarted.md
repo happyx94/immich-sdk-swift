@@ -7,7 +7,7 @@ Connect with an API key, call endpoints, upload and download assets.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.3"),
+.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.4"),
 ```
 
 Then add `.product(name: "Immich", package: "immich-sdk-swift")` to your target. Pick the release that matches your

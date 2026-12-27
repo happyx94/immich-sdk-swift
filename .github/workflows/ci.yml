@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -43,6 +44,46 @@ jobs:
           REDIRECT_TEST_SERVER: http://127.0.0.1:8091
           REDIRECT_TEST_REQUIRED: "1"
         run: swift test
+
+  android:
+    name: Android (build only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SWIFT: "6.4.4"
+      TOOLCHAIN_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
+      SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Swift toolchain and Android SDK
+        shell: bash
+        run: |
+          base=https://download.swift.org/swift-$SWIFT-release
+          curl -sSfL -o "$RUNNER_TEMP/tc.tar.gz" "$base/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
+          echo "$TOOLCHAIN_SHA256  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/tc.tar.gz" -C "$RUNNER_TEMP" && rm "$RUNNER_TEMP/tc.tar.gz"
+          bin="$RUNNER_TEMP/swift-$SWIFT-RELEASE-ubuntu24.04/usr/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          sdks="$RUNNER_TEMP/swift-sdks"
+          mkdir -p "$sdks"
+          echo "SWIFT_SDKS=$sdks" >> "$GITHUB_ENV"
+          "$bin/swift" sdk install "$base/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" \
+            --checksum "$SDK_SHA256" --swift-sdks-path "$sdks"
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          v=$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")
+          echo "NDK $v at $ndk"
+          [ "${v%%.*}" -ge 27 ] || { echo "NDK $v is too old, need r27 or newer"; exit 1; }
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          ANDROID_NDK_HOME="$ndk" bash "$sdks/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
+      # No -warnings-as-errors here: the generated code uses fields the spec marks deprecated, same as the Linux job.
+      - name: Build library
+        run: |
+          swift --version
+          swift build --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28
+      - name: Build tests
+        run: swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android28
 
   generated-code:
     name: Generated code is up to date

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.4
+
+Still generated from Immich v4.0.1. No API changes.
+
+- Builds for Android. `downloadAsset(id:to:edited:)` read `errno` without importing the Android module, so the
+  package failed to compile with the Swift SDK for Android.
+- CI builds the library and tests for Android (Swift 6.4.4 with the official SDK). Tests don't run on Android yet.
+
 ## 0.1.3
 
 - Docs: `searchSmartPages(_:)` described older servers wrong. On Immich v3.2 to v3.x, smart search with `filter` set
