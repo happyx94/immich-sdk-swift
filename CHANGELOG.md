@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.8
+
+Still generated from Immich v4.0.1.
 
 - `uploadMissing(fileURLs:)` hashes the next batch while the current one is checked and uploaded, so reading files
   and sending them overlap instead of taking turns. At most two batches are held at once. `onResult:` still never
