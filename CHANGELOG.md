@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.5
+
+Still generated from Immich v4.0.1.
+
+- `uploadAsset(fileURL:)` no longer reads the whole file into memory. It reads the file in chunks as it's sent. On
+  Apple platforms the request streams; on Linux, URLSession still collects it before sending.
+- `ImmichAPI.fileBody(at:chunkSize:)` returns that file body, for `uploadAsset(body:...)` with your own file name or
+  dates. It reopens the file each time it's read, so it can be resent.
+- If the file gets shorter or longer during the upload, it throws `FileChangedDuringUploadError` instead of sending a
+  cut-off file.
+- Directories, FIFOs and other non-regular files now throw `NotARegularFileError` up front. Symlinks to regular files
+  still work.
+
 ## 0.1.4
 
 Still generated from Immich v4.0.1. No API changes.

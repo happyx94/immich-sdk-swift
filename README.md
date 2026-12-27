@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.4"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.5"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.4 | v4.0.1 |
+| 0.1.0 to 0.1.5 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -90,11 +90,16 @@ To use a session token from `login` instead, create the client with `Client(serv
 endpoints (`pingServer`, `login`) use `Client(serverURL:)`. `Client` is also available as `ImmichClient` if the name
 clashes with something in your app.
 
-`uploadAsset(fileURL:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
-`uploadAsset(body:filename:createdAt:)`. `downloadAsset(id:to:)` writes to a temporary file next to the destination
-and moves it into place when it's complete, so a failed download never leaves a partial file at the destination. On
-Apple platforms it streams; on Linux, URLSession loads the whole response into memory first, so pass an
-AsyncHTTPClient transport if you need streaming there.
+`uploadAsset(fileURL:)` reads the file in chunks as it's sent, so it doesn't load it into memory first. On Apple
+platforms the request streams; on Linux, URLSession collects the whole request before sending, so pass an
+AsyncHTTPClient transport there for large videos. To choose the file name or dates yourself, pass
+`ImmichAPI.fileBody(at:)` to `uploadAsset(body:filename:createdAt:)`. If the file changes size mid-upload, the
+upload throws `FileChangedDuringUploadError` rather than sending part of it.
+
+`downloadAsset(id:to:)` writes to a temporary file next to the destination and moves it into place when it's complete,
+so a failed download never leaves a partial file at the destination. On Apple platforms it streams; on Linux,
+URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you need streaming
+there.
 
 `searchAssetPages(_:)` and `searchSmartPages(_:)` follow Immich's paging for you: `nextCursor` for the newer request
 shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat fields. The newer shape needs Immich v3.2 for

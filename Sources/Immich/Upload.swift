@@ -64,17 +64,23 @@ extension Client {
         }
     }
 
-    /// Uploads a file from disk, taking the dates from the file's attributes. Reads the whole file into memory; for
-    /// large videos, pass a streaming `HTTPBody` to `uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)`.
+    /// Uploads a file from disk, taking the dates from the file's attributes.
+    ///
+    /// The file is read in chunks while it's sent (see ``ImmichAPI/fileBody(at:chunkSize:)``), so large videos don't
+    /// have to fit in memory. Whether the request itself streams depends on the transport: the default
+    /// `URLSessionTransport` streams on Apple platforms, while on Linux it collects the whole request first. Symlinks
+    /// are followed and the file name is taken from `fileURL`. Throws ``NotARegularFileError`` for a directory or
+    /// other non-regular file, and ``FileChangedDuringUploadError`` if the file changes size during the upload.
+    ///
+    /// To set the file name or dates yourself, pass ``ImmichAPI/fileBody(at:chunkSize:)`` to
+    /// ``uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)``.
     public func uploadAsset(fileURL: URL, isFavorite: Bool = false) async throws -> UploadResult {
-        let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-        let modified = attributes[.modificationDate] as? Date ?? Date()
-        let created = attributes[.creationDate] as? Date ?? modified
+        let file = try UploadFile(fileURL)
         return try await uploadAsset(
-            data: try Data(contentsOf: fileURL),
+            body: ImmichAPI.fileBody(for: file),
             filename: fileURL.lastPathComponent,
-            createdAt: created,
-            modifiedAt: modified,
+            createdAt: file.created,
+            modifiedAt: file.modified,
             isFavorite: isFavorite)
     }
 }

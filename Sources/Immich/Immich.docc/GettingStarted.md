@@ -7,7 +7,7 @@ Connect with an API key, call endpoints, upload and download assets.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.4"),
+.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.5"),
 ```
 
 Then add `.product(name: "Immich", package: "immich-sdk-swift")` to your target. Pick the release that matches your
@@ -62,8 +62,10 @@ try await client.downloadAsset(id: upload.id, to: URL(fileURLWithPath: "IMG_0001
 let thumbnail = try await client.assetThumbnail(id: upload.id, size: .preview)
 ```
 
-`uploadAsset(fileURL:isFavorite:)` reads the whole file into memory. For large videos, pass a streaming `HTTPBody` to
-``Client/uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)``.
+``Client/uploadAsset(fileURL:isFavorite:)`` reads the file in chunks as it's sent instead of loading it into memory.
+On Apple platforms the request streams; on Linux, URLSession collects the whole request before sending, so pass an
+AsyncHTTPClient transport there for large videos. To set the file name or dates yourself, pass
+``ImmichAPI/fileBody(at:chunkSize:)`` to ``Client/uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:)``.
 
 ``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
 into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it

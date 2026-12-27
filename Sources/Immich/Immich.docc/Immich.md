@@ -52,3 +52,5 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 - ``ImmichError``
 - ``ImmichPagingError``
 - ``IncompleteDownloadError``
+- ``FileChangedDuringUploadError``
+- ``NotARegularFileError``
