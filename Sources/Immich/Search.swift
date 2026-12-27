@@ -27,9 +27,13 @@ extension Client {
     }
 
     /// Pages through `searchSmart` (`POST /search/smart`), one page of assets per element. Needs machine learning
-    /// enabled on the server. See ``searchAssetPages(_:)`` for how paging works. Cursor paging for smart search
-    /// needs Immich v4; older servers answer a request with `filter` set with page numbers, which can't be combined
-    /// with `filter`, so the sequence throws ``ImmichPagingError/Code/unsupportedPaging`` instead of sending it.
+    /// enabled on the server. See ``searchAssetPages(_:)`` for how paging works.
+    ///
+    /// Smart search with `filter` set only pages on Immich v4. On v3.2 to v3.x the server returns the first page with
+    /// no next token, so the sequence ends there and you get at most `size` results; use the flat fields on those
+    /// servers. A server that answers a `filter` request with a page number gets
+    /// ``ImmichPagingError/Code/unsupportedPaging`` after the first page, since page numbers can't be sent back
+    /// together with `filter`.
     public func searchSmartPages(_ query: Components.Schemas.SmartSearchDto) -> AssetSearchPages {
         let cursorShaped = query.filter != nil || query.cursor != nil
         return AssetSearchPages(operation: "searchSmart", cursorShaped: cursorShaped) { token in

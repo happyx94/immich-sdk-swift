@@ -7,6 +7,14 @@ import XCTest
     import FoundationNetworking
 #endif
 
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
+
 @testable import Immich
 
 /// Answers requests in order from a list of canned responses and records what was sent.
@@ -264,6 +272,49 @@ final class SearchPagingTests: XCTestCase {
         let sent = try await transport.sentJSON()
         XCTAssertNil(sent[2]["cursor"], "a new iteration starts from the first page")
     }
+
+    func testPlainSearchFollowsNextPage() async throws {
+        // No filter, orderBy or cursor: Immich pages this shape with nextPage, never nextCursor.
+        let transport = ScriptedTransport([
+            .init(json: pageJSON(["a1", "a2"], nextPage: "2")),
+            .init(json: pageJSON(["a3"])),
+        ])
+        let assets = try await client(transport).searchAssetPages().all()
+        XCTAssertEqual(assets.map(\.id), ["a1", "a2", "a3"])
+        let sent = try await transport.sentJSON()
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertNil(sent[0]["page"])
+        XCTAssertEqual(sent[1]["page"] as? Int, 2)
+    }
+
+    func testPageNumberSequenceCanBeIteratedAgain() async throws {
+        let transport = ScriptedTransport([
+            .init(json: pageJSON(["a1"], nextPage: "2")),
+            .init(json: pageJSON(["a2"])),
+            .init(json: pageJSON(["a1"], nextPage: "2")),
+            .init(json: pageJSON(["a2"])),
+        ])
+        let pages = client(transport).searchAssetPages(.init(size: 1))
+        let first = try await pages.all().map(\.id)
+        let second = try await pages.all().map(\.id)
+        XCTAssertEqual(first, ["a1", "a2"])
+        XCTAssertEqual(second, ["a1", "a2"])
+        let sent = try await transport.sentJSON()
+        XCTAssertNil(sent[2]["page"], "a new iteration starts from the first page")
+        XCTAssertEqual(sent[3]["page"] as? Int, 2)
+    }
+
+    func testSmartSearchFilterOnePageOnOlderServers() async throws {
+        // Immich v3.2 to v3.x answer smart search with filter set with the first page and no next token.
+        let transport = ScriptedTransport([.init(json: pageJSON(["a1"]))])
+        var query = Components.Schemas.SmartSearchDto()
+        query.query = "beach"
+        query.filter = .init()
+        let assets = try await client(transport).searchSmartPages(query).all()
+        XCTAssertEqual(assets.map(\.id), ["a1"])
+        let count = await transport.requests.count
+        XCTAssertEqual(count, 1)
+    }
 }
 
 final class DownloadTests: XCTestCase {
@@ -329,6 +380,20 @@ final class DownloadTests: XCTestCase {
         XCTAssertEqual(try leftovers(), [])
         let path = await transport.requests.first?.request.path
         XCTAssertEqual(path, "/assets/a1/original?edited=true")
+    }
+
+    func testDownloadFollowsUmask() async throws {
+        // XCTest runs tests one at a time, so changing the process umask here doesn't race other tests.
+        for (mask, expected) in [(mode_t(0o077), 0o600), (mode_t(0o022), 0o644)] {
+            let old = umask(mask)
+            defer { umask(old) }
+            let transport = ScriptedTransport([.init(contentType: "image/jpeg", body: HTTPBody(Data("x".utf8)))])
+            let destination = directory.appendingPathComponent("photo-\(expected).jpg")
+            try await client(transport).downloadAsset(id: "a1", to: destination)
+            let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
+            let mode = try XCTUnwrap(attributes[.posixPermissions] as? NSNumber).intValue & 0o777
+            XCTAssertEqual(mode, expected, "umask \(String(mask, radix: 8))")
+        }
     }
 
     func testDownloadReplacesExistingFile() async throws {

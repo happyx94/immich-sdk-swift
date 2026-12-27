@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.3
+
+- Docs: `searchSmartPages(_:)` described older servers wrong. On Immich v3.2 to v3.x, smart search with `filter` set
+  returns the first page with no next token, so the sequence ends after one page instead of throwing. README and the
+  getting started article say so too.
+- Tests for flat-field paging with no fields set, iterating a page-number sequence twice, and file permissions of
+  downloads (they follow the process umask).
+
 ## 0.1.2
 
 Still generated from Immich v4.0.1.

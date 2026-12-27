@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.2"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.3"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -35,7 +35,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.2 | v4.0.1 |
+| 0.1.0 to 0.1.3 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -97,8 +97,9 @@ AsyncHTTPClient transport if you need streaming there.
 
 `searchAssetPages(_:)` and `searchSmartPages(_:)` follow Immich's paging for you: `nextCursor` for the newer request
 shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat fields. The newer shape needs Immich v3.2 for
-metadata search and v4 for smart search. Requests go out as you iterate, so stopping the loop stops paging. `.all()`
-collects every page into one array.
+metadata search and v4 for smart search. On v3.2 to v3.x, smart search with `filter` set returns the first page with
+no next token, so you get at most `size` results; use the flat fields there. Requests go out as you iterate, so
+stopping the loop stops paging. `.all()` collects every page into one array.
 
 `assetThumbnail(id:size:)` wraps `viewAsset` and returns the image bytes (WebP or JPEG, depending on the server's
 settings). Immich makes thumbnails in a background job, so right after an upload it can return an error until that

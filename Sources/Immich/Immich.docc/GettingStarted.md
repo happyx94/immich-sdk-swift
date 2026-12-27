@@ -7,7 +7,7 @@ Connect with an API key, call endpoints, upload and download assets.
 ### Add the package
 
 ```swift
-.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.2"),
+.package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.3"),
 ```
 
 Then add `.product(name: "Immich", package: "immich-sdk-swift")` to your target. Pick the release that matches your
@@ -88,7 +88,8 @@ for try await page in client.searchAssetPages(query) {
 ```
 
 It follows `nextCursor` for the newer request shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat
-fields. The newer shape needs Immich v3.2 for metadata search and v4 for smart search. Leave `cursor` and `page` unset.
+fields. The newer shape needs Immich v3.2 for metadata search and v4 for smart search. On v3.2 to v3.x, smart search
+with `filter` set returns only the first page, so use the flat fields there. Leave `cursor` and `page` unset.
 Breaking out of the loop stops paging, and ``AssetSearchPages/all()`` collects every page into one array.
 
 ### Redirects
