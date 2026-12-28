@@ -11,8 +11,8 @@ extension Client {
         public var edited: Bool?
         /// Makes the request as a shared link, using the link's key (the last part of its `/share/` URL). The server
         /// then lets you see only the assets in that link, always serves the edited version, and, for
-        /// ``openOriginal(id:options:progress:)``, needs a link that allows downloads; otherwise it answers 400. The
-        /// client's own credentials are still sent but not used.
+        /// ``openOriginal(id:options:progress:)``, needs a link that allows downloads. Anything outside that gets a 404.
+        /// The client's own credentials are still sent but not used.
         public var sharedLinkKey: String?
         /// The same for a link with a custom slug. If both are set, the server uses the key.
         public var sharedLinkSlug: String?

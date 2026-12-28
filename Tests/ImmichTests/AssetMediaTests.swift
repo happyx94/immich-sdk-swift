@@ -3,6 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import XCTest
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 @testable import Immich
 
 extension DownloadTests {
@@ -59,6 +63,13 @@ extension DownloadTests {
         let request = try XCTUnwrap(first)
         XCTAssertEqual(request.path, "/assets/a1/original")
         XCTAssertNil(request.headerFields[.ifNoneMatch])
+    }
+
+    func testDefaultSessionHasNoCacheOrCookies() {
+        let configuration = ImmichAPI.redirectSafeSession.configuration
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertFalse(configuration.httpShouldSetCookies)
     }
 
     func testAssetMediaInit() {

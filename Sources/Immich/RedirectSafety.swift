@@ -13,11 +13,14 @@ extension ImmichAPI {
 
     /// A `URLSession` whose delegate drops credential headers on cross-origin redirects. The client initializers
     /// use it by default. It has no local cache, so every call reaches the server and a conditional request gets the
-    /// server's own `304`.
+    /// server's own `304`. It doesn't store or send cookies either, so the session cookie from `login` can't make a
+    /// client without credentials, or any other client in the process, act as that user.
     public static let redirectSafeSession: URLSession = {
         let configuration = URLSessionConfiguration.default
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
         return URLSession(
             configuration: configuration, delegate: CredentialStrippingRedirectDelegate(), delegateQueue: nil)
     }()

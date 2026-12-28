@@ -11,8 +11,10 @@ Still generated from Immich v4.0.1.
   a shared link without an API key, and `ifNoneMatch`. When the ETag still matches, the server answers 304 and the call
   throws `NotModifiedError`. Progress is reported as the body is read.
 - The existing download methods are unchanged.
-- `ImmichAPI.redirectSafeSession`, the default session, no longer uses a local URL cache. Every call reaches the server,
-  so a conditional request gets the server's 304 instead of a cached copy.
+- `ImmichAPI.redirectSafeSession`, the default session, no longer uses a local URL cache or cookies. Every call reaches
+  the server, so a conditional request gets the server's 304 instead of a cached copy. And the session cookie Immich
+  sets on `login` no longer makes a client without credentials, or any other client using the shared session, act as
+  that user. Authenticate with `accessToken` or an API key as before.
 
 ## 0.1.13
 

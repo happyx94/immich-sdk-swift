@@ -304,7 +304,7 @@ final class IntegrationTests: XCTestCase {
                     _ = try await anonymous.openOriginal(id: id, options: options)
                     XCTFail("\(what) succeeded")
                 } catch ImmichError.unexpectedStatus(let status, _) {
-                    XCTAssertEqual(status, 400, what)
+                    XCTAssertEqual(status, 404, what)
                 }
             }
             do {
