@@ -183,7 +183,7 @@ final class IntegrationTests: XCTestCase {
             try await checkVideo(client, id: videoUp.id, photoID: up.id, video: video, url: url, apiKey: key.secret)
             try await checkOpen(
                 client, anonymous: anonymous, photoID: up.id, otherID: ids[1], videoID: videoUp.id, photo: data,
-                video: video)
+                video: video, url: url)
         } catch {
             _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
             throw error
@@ -241,7 +241,7 @@ final class IntegrationTests: XCTestCase {
 
     func checkOpen(
         _ client: Client, anonymous: Client, photoID: String, otherID: String, videoID: String, photo: Data,
-        video: Data
+        video: Data, url: URL
     ) async throws {
         // An ETag from one call makes the next one answer 304.
         let original = try await client.openOriginal(id: photoID)
@@ -312,6 +312,43 @@ final class IntegrationTests: XCTestCase {
                 XCTFail("original without credentials succeeded")
             } catch ImmichError.unexpectedStatus(let status, _) {
                 XCTAssertEqual(status, 401)
+            }
+
+            // Resumable downloads through the links: cut each one off partway, then resume it with a Range request,
+            // still without credentials.
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shared-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let cases: [(Client.DownloadSource, Client.SharedLinkAccess, String)] = [
+                (.original(), .key(keyLink.key), "original by link key"),
+                (.videoPlayback, .slug(slug), "playback by link slug"),
+            ]
+            for (index, (source, link, what)) in cases.enumerated() {
+                let cut = CutTransport(base: ImmichAPI.defaultTransport(), after: 1 << 20)
+                let linkClient = Client(serverURL: url, transport: cut)
+                let destination = directory.appendingPathComponent("shared-\(index).mp4")
+                do {
+                    try await linkClient.resumableDownload(id: videoID, to: destination, source: source, sharedLink: link)
+                    XCTFail("\(what): cut-off download succeeded")
+                } catch {}
+                let have = try XCTUnwrap(
+                    FileManager.default.attributesOfItem(atPath: destination.path + ".part")[.size] as? NSNumber, what
+                ).int64Value
+                XCTAssertEqual(have, 1 << 20, what)
+                let total = try await linkClient.resumableDownload(
+                    id: videoID, to: destination, source: source, sharedLink: link)
+                XCTAssertEqual(total, Int64(video.count), what)
+                XCTAssertEqual(try Data(contentsOf: destination), video, what)
+                let last = await cut.last
+                XCTAssertEqual(last?.range, "bytes=\(have)-", what)
+                XCTAssertEqual(last?.status, 206, what)
+            }
+            do {
+                try await anonymous.resumableDownload(
+                    id: videoID, to: directory.appendingPathComponent("denied.mp4"), sharedLink: .slug(slug))
+                XCTFail("resumable original through a link without downloads succeeded")
+            } catch ImmichError.unexpectedStatus(let status, _) {
+                XCTAssertEqual(status, 404)
             }
         } catch {
             failure = error

@@ -58,6 +58,17 @@ final class RedirectTests: XCTestCase {
         XCTAssertEqual(headers["authorization"], "Bearer t")
     }
 
+    func testOpenThumbnailRedirectKeepsQueryAndIfNoneMatch() async throws {
+        // The server redirects the thumbnail to the original and only answers 200 if the shared link key and the
+        // If-None-Match header both arrive there.
+        let client = Client(serverURL: try serverURL(), transport: ImmichAPI.defaultTransport())
+        let media = try await client.openThumbnail(
+            id: "a5", size: .fullsize, options: .init(sharedLinkKey: "k", ifNoneMatch: "\"x\""))
+        let body = try await Data(collecting: media.body, upTo: 1 << 20)
+        XCTAssertEqual(String(decoding: body, as: UTF8.self), "full")
+        XCTAssertEqual(media.contentType, "image/jpeg")
+    }
+
     /// Not an assertion: logs what a plain URLSessionTransport forwards, for comparison. Runs only with
     /// REDIRECT_TEST_BASELINE=1.
     func testPlainTransportBaseline() async throws {

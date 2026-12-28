@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.14"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.15"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.14 | v4.0.1 |
+| 0.1.0 to 0.1.15 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -159,6 +159,8 @@ For big files on a flaky connection, `resumableDownload(id:to:source:progress:)`
 starts over). It checks the final size before moving the file into place. Immich supports ranges for originals and
 playback videos. It needs a transport that streams: URLSession on Linux and Android delivers the body only once it
 has all arrived, so use the AsyncHTTPClient transport from `Examples/AsyncHTTPClient` there if you want resuming.
+Pass `sharedLink: .key(key)` or `.slug(slug)` to download through a shared link with no API key; it resumes the same
+way.
 
 ```swift
 while true {

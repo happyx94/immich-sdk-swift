@@ -100,6 +100,30 @@ final class IntegrationTests: XCTestCase {
         XCTAssertGreaterThan(resumeLog.all.first?.value.bytesReceived ?? 0, have)
         XCTAssertEqual(resumeLog.all.last?.value, .init(bytesReceived: total, totalBytes: total))
 
+        // The same through a shared link, with no credentials on the client.
+        let link = try await client.createSharedLink(
+            body: .json(.init(allowDownload: true, assetIds: [up.id], _type: .individual))
+        ).created.body.json
+        addTeardownBlock { _ = try? await client.removeSharedLink(path: .init(id: link.id)) }
+        let linkCut = CutAfter(base: transport, bytes: 1 << 20)
+        let linkClient = Client(serverURL: url, transport: linkCut)
+        let shared = directory.appendingPathComponent("shared.mp4")
+        do {
+            try await linkClient.resumableDownload(id: up.id, to: shared, sharedLink: .key(link.key))
+            XCTFail("cut-off shared link download succeeded")
+        } catch {}
+        let sharedHave = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: shared.path + ".part")[.size] as? NSNumber
+        ).int64Value
+        XCTAssertGreaterThan(sharedHave, 0)
+        XCTAssertLessThanOrEqual(sharedHave, 1 << 20)
+        let sharedSize = try await linkClient.resumableDownload(id: up.id, to: shared, sharedLink: .key(link.key))
+        XCTAssertEqual(sharedSize, total)
+        XCTAssertEqual(try Data(contentsOf: shared), video)
+        let sharedLast = await linkCut.last
+        XCTAssertEqual(sharedLast?.range, "bytes=\(sharedHave)-")
+        XCTAssertEqual(sharedLast?.status, 206)
+
         let info = try await client.getAssetInfo(path: .init(id: up.id)).ok.body.json
         XCTAssertEqual(info.originalFileName, "streaming.mp4")
     }

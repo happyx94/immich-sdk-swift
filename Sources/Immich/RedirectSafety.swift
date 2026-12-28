@@ -48,6 +48,15 @@ extension ImmichAPI {
         return request
     }
 
+    /// The redirect target from a relative `Location`, resolved against the response URL. Nil for an absolute or
+    /// missing one, which the system already handles (and may upgrade to https).
+    static func resolvedRedirectURL(_ response: HTTPURLResponse) -> URL? {
+        guard let location = response.value(forHTTPHeaderField: "Location"), !location.isEmpty, let base = response.url,
+            let reference = URL(string: location), reference.scheme == nil
+        else { return nil }
+        return URL(string: location, relativeTo: base)?.absoluteURL
+    }
+
     static func isSameOrigin(_ original: URL?, _ target: URL) -> Bool {
         guard let original else { return false }
         return Origin.keepsCredentials(from: Origin(original), to: Origin(target))
@@ -107,7 +116,14 @@ public final class CredentialStrippingRedirectDelegate: NSObject, URLSessionTask
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        var next = ImmichAPI.redirectedRequest(request, from: task.originalRequest?.url ?? response.url)
+        var target = request
+        if let fixed = ImmichAPI.resolvedRedirectURL(response), fixed != request.url {
+            // URLSession on Linux and Android resolves a relative Location against the server root, so Immich's
+            // "original?..." redirect from a full-size thumbnail went to /original. Follow the Location as RFC 3986
+            // says instead.
+            target.url = fixed
+        }
+        var next = ImmichAPI.redirectedRequest(target, from: task.originalRequest?.url ?? response.url)
         // Apple's URLSession drops Authorization on every redirect, even to the same origin. Put back credential
         // headers from the request being redirected (never from an earlier hop) when the origin is unchanged, so
         // both platforms behave the same.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.15
+
+Still generated from Immich v4.0.1.
+
+- `resumableDownload(id:to:source:sharedLink:progress:)` downloads through a shared link (`.key` or `.slug`) with no
+  API key, for the original and the playback video, and resumes with `Range` the same way. The link key is not written
+  to the `.part.meta` file. A partial original from a link is not resumed by a call without one, since a link always
+  gets the edited version. The existing `resumableDownload(id:to:source:progress:)` is unchanged.
+- Fix: on Linux and Android, a full-size `openThumbnail` that Immich redirects to the original went to `/original` at
+  the server root and failed. URLSession there resolves the relative `Location` Immich sends (`original?...`) against
+  the root; the default session's delegate now resolves it against the request URL.
+
 ## 0.1.14
 
 Still generated from Immich v4.0.1.

@@ -27,6 +27,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/echo")
             self.end_headers()
             return
+        path, _, query = self.path.partition("?")
+        if path.endswith("/assets/a5/thumbnail"):
+            # Like Immich's fullsize thumbnail that redirects to the original, keeping the query.
+            self.send_response(302)
+            self.send_header("Location", "original?" + query)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        if path.endswith("/assets/a5/original"):
+            ok = "key=k" in query.split("&") and self.headers.get("If-None-Match") == '"x"'
+            body = b"full" if ok else b"lost query or header"
+            self.send_response(200 if ok else 400)
+            self.send_header("Content-Type", "image/jpeg" if ok else "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         echoed = {k.lower(): v for k, v in self.headers.items()}
         echoed["x-served-by"] = "a" if self.server.server_address[1] == PORT_A else "b"
         body = json.dumps(echoed).encode()

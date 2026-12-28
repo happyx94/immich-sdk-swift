@@ -310,6 +310,49 @@ final class ImmichTests: XCTestCase {
         XCTAssertEqual(result.url?.host, "cdn.example.net")
     }
 
+    func testDelegateResolvesRelativeLocationAgainstResponseURL() throws {
+        // FoundationNetworking resolves "original?..." against the server root. The delegate follows RFC 3986.
+        let session = URLSession(configuration: .ephemeral)
+        let start = URL(string: "https://photos.example.com/api/assets/a5/thumbnail?key=k&size=fullsize")!
+        let task = session.dataTask(with: URLRequest(url: start))
+        let response = try XCTUnwrap(
+            HTTPURLResponse(url: start, statusCode: 302, httpVersion: nil, headerFields: ["Location": "original?key=k"]))
+        let delegate = CredentialStrippingRedirectDelegate()
+        let box = RequestBox()
+        var wrong = request("https://photos.example.com/original?key=k")
+        wrong.setValue("\"x\"", forHTTPHeaderField: "If-None-Match")
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: response, newRequest: wrong) {
+            box.value = $0
+        }
+        task.cancel()
+        let result = try XCTUnwrap(box.value)
+        XCTAssertEqual(result.url?.absoluteString, "https://photos.example.com/api/assets/a5/original?key=k")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "x-api-key"), "k")
+        XCTAssertEqual(result.value(forHTTPHeaderField: "If-None-Match"), "\"x\"")
+
+        // A relative Location can't move credentials to another origin either.
+        let other = try XCTUnwrap(
+            HTTPURLResponse(
+                url: start, statusCode: 302, httpVersion: nil, headerFields: ["Location": "//cdn.example.net/file"]))
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: other, newRequest: wrong) {
+            box.value = $0
+        }
+        let stripped = try XCTUnwrap(box.value)
+        XCTAssertEqual(stripped.url?.host, "cdn.example.net")
+        XCTAssertNil(stripped.value(forHTTPHeaderField: "x-api-key"))
+
+        // An absolute Location leaves the system's request alone, for example an https upgrade.
+        let absolute = try XCTUnwrap(
+            HTTPURLResponse(
+                url: start, statusCode: 302, httpVersion: nil,
+                headerFields: ["Location": "http://photos.example.com/api/assets/a5/original"]))
+        delegate.urlSession(
+            session, task: task, willPerformHTTPRedirection: absolute,
+            newRequest: request("https://photos.example.com/api/assets/a5/original")
+        ) { box.value = $0 }
+        XCTAssertEqual(try XCTUnwrap(box.value).url?.scheme, "https")
+    }
+
     func testRedirectSafeSessionHasStrippingDelegate() {
         XCTAssertTrue(ImmichAPI.redirectSafeSession.delegate is CredentialStrippingRedirectDelegate)
     }

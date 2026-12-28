@@ -287,6 +287,70 @@ extension DownloadTests {
             ResumeState(offset: 5, validator: "\"v1\"", total: nil))
     }
 
+    func testResumableDownloadSharedLinkResumes() async throws {
+        let data = resumeData()
+        for (source, path) in [
+            (Client.DownloadSource.original(), "/assets/a1/original"), (.videoPlayback, "/assets/a1/video/playback"),
+        ] {
+            let transport = RangeTransport(data: data, etag: "\"s1\"", cuts: 1)
+            let destination = directory.appendingPathComponent("shared-\(path.count).mp4")
+            let client = rangeClient(transport)
+            do {
+                try await client.resumableDownload(id: "a1", to: destination, source: source, sharedLink: .key("k1"))
+                XCTFail("cut-off download succeeded")
+            } catch {}
+            let meta = try String(contentsOfFile: destination.path + ".part.meta", encoding: .utf8)
+            XCTAssertFalse(meta.contains("k1"), meta)
+            let size = try await client.resumableDownload(
+                id: "a1", to: destination, source: source, sharedLink: .key("k1"))
+            XCTAssertEqual(size, Int64(data.count))
+            checkResumeFile(destination, data)
+            let requests = await transport.requests
+            XCTAssertEqual(requests.count, 2)
+            for request in requests {
+                XCTAssertEqual(request.path, path + "?key=k1")
+            }
+            XCTAssertEqual(requests[1].headerFields[.range], "bytes=\(data.count / 2)-")
+            XCTAssertEqual(requests[1].headerFields[.ifRange], "\"s1\"")
+        }
+    }
+
+    func testResumableDownloadSharedLinkSlug() async throws {
+        let transport = RangeTransport(data: Data("hello".utf8), etag: "\"e\"")
+        let destination = directory.appendingPathComponent("slug.jpg")
+        try await rangeClient(transport).resumableDownload(
+            id: "a1", to: destination, source: .original(edited: false), sharedLink: .slug("trip"))
+        let request = await transport.requests[0]
+        let query = Set((request.path ?? "").split(separator: "?").last?.split(separator: "&").map(String.init) ?? [])
+        XCTAssertEqual(query, ["edited=false", "slug=trip"])
+    }
+
+    func testResumableDownloadPlainDoesNotResumeSharedPartial() async throws {
+        // A link always gets the edited original, so its partial file isn't resumed without the link, and the other
+        // way round. Playback is the same file either way.
+        let data = resumeData()
+        let transport = RangeTransport(data: data, etag: "\"v1\"")
+        let destination = directory.appendingPathComponent("a.mp4")
+        try writePartial(
+            destination, data.prefix(1000), key: "a1 original shared", validator: "\"v1\"", total: Int64(data.count))
+        try await rangeClient(transport).resumableDownload(id: "a1", to: destination)
+        checkResumeFile(destination, data)
+        let first = await transport.requests[0]
+        XCTAssertNil(first.headerFields[.range])
+
+        try writePartial(destination, data.prefix(1000), key: "a1 original", validator: "\"v1\"", total: Int64(data.count))
+        try await rangeClient(transport).resumableDownload(id: "a1", to: destination, sharedLink: .slug("s"))
+        let second = await transport.requests[1]
+        XCTAssertNil(second.headerFields[.range])
+
+        try writePartial(destination, data.prefix(1000), key: "a1 playback", validator: "\"v1\"", total: Int64(data.count))
+        try await rangeClient(transport).resumableDownload(
+            id: "a1", to: destination, source: .videoPlayback, sharedLink: .key("k"))
+        checkResumeFile(destination, data)
+        let third = await transport.requests[2]
+        XCTAssertEqual(third.headerFields[.range], "bytes=1000-")
+    }
+
     func testResumableDownloadOtherSourceStartsOver() async throws {
         // Same size and validator, but left by a playback download.
         let data = resumeData()

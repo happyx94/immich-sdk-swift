@@ -22,6 +22,15 @@ extension Client {
         case videoPlayback
     }
 
+    /// A shared link to download through, for
+    /// ``resumableDownload(id:to:source:sharedLink:progress:)``.
+    public enum SharedLinkAccess: Sendable, Hashable {
+        /// The link's key, the last part of its `/share/` URL.
+        case key(String)
+        /// The link's custom slug.
+        case slug(String)
+    }
+
     /// Downloads an asset's playback video to disk, writing it as it arrives.
     ///
     /// Wraps `playAssetVideo` (`GET /assets/{id}/video/playback`), which serves the version Immich transcoded for
@@ -100,18 +109,57 @@ extension Client {
         source: DownloadSource = .original(),
         progress: (@Sendable (DownloadProgress) -> Void)? = nil
     ) async throws -> Int64 {
+        try await resumable(id: id, to: destination, source: source, link: nil, progress: progress)
+    }
+
+    /// Downloads an asset through a shared link, picking up where an earlier call left off.
+    ///
+    /// Works like ``resumableDownload(id:to:source:progress:)``, but makes the requests as the shared link, so no
+    /// API key or login is needed. Immich serves files to a link with the same `ETag` and range support, so the
+    /// download resumes the same way. Through a link Immich always serves the edited version of the original, and the
+    /// original needs a link that allows downloads; an asset outside the link, or an original through a link that
+    /// doesn't allow downloads, throws ``ImmichError/unexpectedStatus(_:operation:)`` with 404. An empty key or slug
+    /// sends no link. The key travels in the query string, so keep request URLs out of logs; it is not written to the
+    /// `.meta` file. A partial original from a link is not resumed by a call without one.
+    ///
+    /// - Parameters:
+    ///   - id: The asset ID.
+    ///   - destination: The file URL to write to. Its directory must exist.
+    ///   - source: `.original()` (the default) or `.videoPlayback`.
+    ///   - sharedLink: The link's key or slug.
+    ///   - progress: Called as for ``resumableDownload(id:to:source:progress:)``.
+    /// - Returns: The size of the finished file.
+    @discardableResult
+    public func resumableDownload(
+        id: String,
+        to destination: URL,
+        source: DownloadSource = .original(),
+        sharedLink: SharedLinkAccess,
+        progress: (@Sendable (DownloadProgress) -> Void)? = nil
+    ) async throws -> Int64 {
+        try await resumable(id: id, to: destination, source: source, link: sharedLink, progress: progress)
+    }
+
+    private func resumable(
+        id: String,
+        to destination: URL,
+        source: DownloadSource,
+        link: SharedLinkAccess?,
+        progress: (@Sendable (DownloadProgress) -> Void)?
+    ) async throws -> Int64 {
         let part = URL(fileURLWithPath: destination.path + ".part")
         let meta = URL(fileURLWithPath: destination.path + ".part.meta")
-        let key = "\(id) \(source.key)"
+        let shared = link?.keyValue.nonEmpty != nil || link?.slugValue.nonEmpty != nil
+        let key = "\(id) \(source.key(shared: shared))"
         let state = ResumeState.read(part: part, meta: meta, key: key)
         var result = try await resumeAttempt(
-            id: id, source: source, key: key, part: part, meta: meta, state: state, progress: progress)
+            id: id, source: source, link: link, key: key, part: part, meta: meta, state: state, progress: progress)
         if case .startOver = result {
             // The partial file didn't line up with what the server sent. Drop it and start over without a range.
             try? FileManager.default.removeItem(at: part)
             try? FileManager.default.removeItem(at: meta)
             result = try await resumeAttempt(
-                id: id, source: source, key: key, part: part, meta: meta, state: nil, progress: progress)
+                id: id, source: source, link: link, key: key, part: part, meta: meta, state: nil, progress: progress)
         }
         guard case .done(let size, let counter) = result else {
             throw ImmichError.unexpectedStatus(206, operation: source.operation)
@@ -138,6 +186,7 @@ extension Client {
     private func resumeAttempt(
         id: String,
         source: DownloadSource,
+        link: SharedLinkAccess?,
         key: String,
         part: URL,
         meta: URL,
@@ -152,7 +201,7 @@ extension Client {
         }
         let exchange = RangeExchange(operationID: source.operation, fields: fields)
         let (status, payloadHeaders, body) = try await RangeExchange.$current.withValue(exchange) {
-            try await self.requestDownload(id: id, source: source)
+            try await self.requestDownload(id: id, source: source, link: link)
         }
         let headers = payloadHeaders ?? exchange.responseFields ?? HTTPFields()
 
@@ -240,19 +289,35 @@ extension Client {
     }
 
     /// Sends the request and returns the status, the headers when the generated client exposes them, and the body.
-    private func requestDownload(id: String, source: DownloadSource) async throws -> (Int, HTTPFields?, HTTPBody?) {
+    private func requestDownload(
+        id: String, source: DownloadSource, link: SharedLinkAccess?
+    ) async throws -> (Int, HTTPFields?, HTTPBody?) {
+        let linkKey = link?.keyValue.nonEmpty
+        let linkSlug = link?.slugValue.nonEmpty
         switch source {
         case .original(let edited):
-            switch try await downloadAsset(path: .init(id: id), query: .init(edited: edited)) {
+            switch try await downloadAsset(path: .init(id: id), query: .init(edited: edited, key: linkKey, slug: linkSlug)) {
             case .ok(let ok): return (200, nil, try ok.body.any)
             case .undocumented(let status, let payload): return (status, payload.headerFields, payload.body)
             }
         case .videoPlayback:
-            switch try await playAssetVideo(path: .init(id: id)) {
+            switch try await playAssetVideo(path: .init(id: id), query: .init(key: linkKey, slug: linkSlug)) {
             case .ok(let ok): return (200, nil, try ok.body.any)
             case .undocumented(let status, let payload): return (status, payload.headerFields, payload.body)
             }
         }
+    }
+}
+
+extension Client.SharedLinkAccess {
+    var keyValue: String? {
+        if case .key(let key) = self { return key }
+        return nil
+    }
+
+    var slugValue: String? {
+        if case .slug(let slug) = self { return slug }
+        return nil
     }
 }
 
@@ -265,8 +330,10 @@ extension Client.DownloadSource {
     }
 
     /// Names the version in the `.meta` file, so a partial file is only resumed by a call for the same one.
-    var key: String {
+    /// A shared link always gets the edited original, so its partial files get their own name.
+    func key(shared: Bool) -> String {
         switch self {
+        case .original where shared: return "original shared"
         case .original(nil): return "original"
         case .original(let edited?): return "original edited=\(edited)"
         case .videoPlayback: return "playback"
