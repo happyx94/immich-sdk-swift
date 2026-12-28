@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.14
+
+Still generated from Immich v4.0.1.
+
+- `openOriginal(id:options:progress:)`, `openThumbnail(id:size:options:progress:)` and
+  `openVideoPlayback(id:options:progress:)` return an `AssetMedia`: the body as an `HTTPBody`, plus its ETag, content
+  type, length, `Last-Modified` and file name (from `Content-Disposition`).
+- They take `DownloadOptions`: `edited` (original and thumbnail), `sharedLinkKey` or `sharedLinkSlug` to fetch through
+  a shared link without an API key, and `ifNoneMatch`. When the ETag still matches, the server answers 304 and the call
+  throws `NotModifiedError`. Progress is reported as the body is read.
+- The existing download methods are unchanged.
+- `ImmichAPI.redirectSafeSession`, the default session, no longer uses a local URL cache. Every call reaches the server,
+  so a conditional request gets the server's 304 instead of a cached copy.
+
 ## 0.1.13
 
 Still generated from Immich v4.0.1. The library itself is unchanged apart from docs.

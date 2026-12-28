@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.13"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.14"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.13 | v4.0.1 |
+| 0.1.0 to 0.1.14 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -168,6 +168,22 @@ while true {
     } catch is URLError, is IncompleteDownloadError {
         try await Task.sleep(for: .seconds(5))
     }
+}
+```
+
+`openOriginal(id:options:progress:)`, `openThumbnail(id:size:options:progress:)` and
+`openVideoPlayback(id:options:progress:)` hand you the body as an `HTTPBody` with its ETag, content type, length,
+modification date and file name. `DownloadOptions` picks the edited version, a shared link (`sharedLinkKey` or
+`sharedLinkSlug`, so no API key is needed) and an `ifNoneMatch` ETag; if the file is unchanged the call throws
+`NotModifiedError`:
+
+```swift
+do {
+    let media = try await client.openThumbnail(id: id, size: .preview, options: .init(ifNoneMatch: cachedETag))
+    let data = try await Data(collecting: media.body, upTo: 16 << 20)
+    cache(data, etag: media.etag)
+} catch is NotModifiedError {
+    // keep the cached copy
 }
 ```
 

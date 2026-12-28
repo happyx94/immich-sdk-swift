@@ -86,6 +86,23 @@ on Linux, URLSession loads the whole response into memory first, so pass the Asy
 or JPEG, depending on the server's settings). Immich makes these in a background job, so right after an upload it can
 fail until the job has run.
 
+To stream a file yourself, or to use a shared link or an ETag, use ``Client/openOriginal(id:options:progress:)``,
+``Client/openThumbnail(id:size:options:progress:)`` or ``Client/openVideoPlayback(id:options:progress:)``. They return
+a ``Client/AssetMedia`` with the body and its `ETag`, type, size and file name. ``Client/DownloadOptions`` picks the
+edited version, a shared link key or slug, and an `If-None-Match` ETag; an unchanged file throws ``NotModifiedError``:
+
+```swift
+let media = try await client.openThumbnail(id: id, size: .preview)
+let data = try await Data(collecting: media.body, upTo: 16 << 20)
+// Later: skip the download if it hasn't changed.
+do {
+    let fresh = try await client.openThumbnail(id: id, size: .preview, options: .init(ifNoneMatch: media.etag))
+    // use fresh.body
+} catch is NotModifiedError {
+    // keep the cached copy
+}
+```
+
 ### Search
 
 Search results come in pages. ``Client/searchAssetPages(_:)`` and ``Client/searchSmartPages(_:)`` return an

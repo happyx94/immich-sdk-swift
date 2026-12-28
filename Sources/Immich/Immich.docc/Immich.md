@@ -29,6 +29,8 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 - ``ImmichClient``
 - ``ImmichAPI``
 - ``Client/UploadMissingResult``
+- ``Client/DownloadOptions``
+- ``Client/AssetMedia``
 
 ### Search
 
@@ -53,6 +55,7 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 - ``ImmichError``
 - ``ImmichPagingError``
 - ``IncompleteDownloadError``
+- ``NotModifiedError``
 - ``FileChangedDuringUploadError``
 - ``UploadRejectedError``
 - ``NotARegularFileError``

@@ -181,6 +181,9 @@ final class IntegrationTests: XCTestCase {
         ids.append(videoUp.id)
         do {
             try await checkVideo(client, id: videoUp.id, photoID: up.id, video: video, url: url, apiKey: key.secret)
+            try await checkOpen(
+                client, anonymous: anonymous, photoID: up.id, otherID: ids[1], videoID: videoUp.id, photo: data,
+                video: video)
         } catch {
             _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
             throw error
@@ -234,6 +237,88 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(last?.status, 206)
         XCTAssertEqual(resumeCalls.all.last, .init(bytesReceived: total, totalBytes: total))
         XCTAssertGreaterThan(resumeCalls.all.first?.bytesReceived ?? 0, have)
+    }
+
+    func checkOpen(
+        _ client: Client, anonymous: Client, photoID: String, otherID: String, videoID: String, photo: Data,
+        video: Data
+    ) async throws {
+        // An ETag from one call makes the next one answer 304.
+        let original = try await client.openOriginal(id: photoID)
+        let got1 = try await Data(collecting: original.body, upTo: 64 << 20)
+        XCTAssertEqual(got1, photo)
+        let etag = try XCTUnwrap(original.etag, "no ETag on the original")
+        XCTAssertTrue(original.fileName?.hasSuffix(".jpg") ?? false, "\(original.fileName ?? "nil")")
+        XCTAssertNotNil(original.lastModified)
+        do {
+            _ = try await client.openOriginal(id: photoID, options: .init(ifNoneMatch: etag))
+            XCTFail("original with its own ETag was sent again")
+        } catch is NotModifiedError {}
+        // An asset without edits serves the original when asked for the edited version.
+        let edited = try await client.openOriginal(id: photoID, options: .init(edited: true, ifNoneMatch: "\"stale\""))
+        let got2 = try await Data(collecting: edited.body, upTo: 64 << 20)
+        XCTAssertEqual(got2, photo)
+
+        let thumb = try await client.openThumbnail(id: photoID)
+        let got3 = try await Data(collecting: thumb.body, upTo: 16 << 20)
+        XCTAssertFalse(got3.isEmpty)
+        XCTAssertTrue(thumb.fileName?.hasPrefix("integration_thumbnail.") ?? false, "\(String(describing: thumb.fileName))")
+        XCTAssertTrue(thumb.contentType?.hasPrefix("image/") ?? false)
+        do {
+            _ = try await client.openThumbnail(id: photoID, options: .init(ifNoneMatch: try XCTUnwrap(thumb.etag)))
+            XCTFail("thumbnail with its own ETag was sent again")
+        } catch is NotModifiedError {}
+
+        // Shared links: one by key that allows downloads, one by slug that doesn't. The client without credentials
+        // gets in only through them.
+        let slug = "sdk-swift-\(UUID().uuidString.lowercased())"
+        let keyLink = try await client.createSharedLink(
+            body: .json(.init(allowDownload: true, assetIds: [photoID, videoID], _type: .individual))
+        ).created.body.json
+        let slugLink = try await client.createSharedLink(
+            body: .json(.init(allowDownload: false, assetIds: [photoID, videoID], slug: slug, _type: .individual))
+        ).created.body.json
+        // Remove the links whatever happens, then report the first failure.
+        var failure: Error?
+        do {
+            let byKey = Client.DownloadOptions(sharedLinkKey: keyLink.key)
+            let bySlug = Client.DownloadOptions(sharedLinkSlug: slug)
+
+            let linked = try await anonymous.openOriginal(id: photoID, options: byKey)
+            let got4 = try await Data(collecting: linked.body, upTo: 64 << 20)
+            XCTAssertEqual(got4, photo)
+            let calls = DownloadCalls()
+            let played = try await anonymous.openVideoPlayback(id: videoID, options: bySlug) { calls.record($0) }
+            let got5 = try await Data(collecting: played.body, upTo: 64 << 20)
+            XCTAssertEqual(got5, video)
+            XCTAssertEqual(calls.all.last?.bytesReceived, Int64(video.count))
+            let linkedThumb = try await anonymous.openThumbnail(id: photoID, options: bySlug)
+            let got6 = try await Data(collecting: linkedThumb.body, upTo: 16 << 20)
+            XCTAssertFalse(got6.isEmpty)
+
+            for (options, id, what) in [
+                (bySlug, photoID, "original through a link without downloads"),
+                (byKey, otherID, "asset outside the link"),
+            ] {
+                do {
+                    _ = try await anonymous.openOriginal(id: id, options: options)
+                    XCTFail("\(what) succeeded")
+                } catch ImmichError.unexpectedStatus(let status, _) {
+                    XCTAssertEqual(status, 400, what)
+                }
+            }
+            do {
+                _ = try await anonymous.openOriginal(id: photoID)
+                XCTFail("original without credentials succeeded")
+            } catch ImmichError.unexpectedStatus(let status, _) {
+                XCTAssertEqual(status, 401)
+            }
+        } catch {
+            failure = error
+        }
+        _ = try? await client.removeSharedLink(path: .init(id: keyLink.id))
+        _ = try? await client.removeSharedLink(path: .init(id: slugLink.id))
+        if let failure { throw failure }
     }
 
     func checkThumbnailsAndPaging(_ client: Client, ids: [String]) async throws {

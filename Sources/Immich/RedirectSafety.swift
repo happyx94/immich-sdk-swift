@@ -12,9 +12,15 @@ extension ImmichAPI {
     public static let credentialHeaders: [String] = ["Authorization", "Proxy-Authorization", "x-api-key", "Cookie"]
 
     /// A `URLSession` whose delegate drops credential headers on cross-origin redirects. The client initializers
-    /// use it by default.
-    public static let redirectSafeSession: URLSession = URLSession(
-        configuration: .default, delegate: CredentialStrippingRedirectDelegate(), delegateQueue: nil)
+    /// use it by default. It has no local cache, so every call reaches the server and a conditional request gets the
+    /// server's own `304`.
+    public static let redirectSafeSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(
+            configuration: configuration, delegate: CredentialStrippingRedirectDelegate(), delegateQueue: nil)
+    }()
 
     /// The transport the client initializers use by default: a `URLSessionTransport` backed by
     /// `redirectSafeSession`.
