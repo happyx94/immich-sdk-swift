@@ -18,7 +18,7 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: middlewares + [RangeHeadersMiddleware()]
+            middlewares: [SecretRedactingMiddleware()] + middlewares + [RangeHeadersMiddleware()]
         )
     }
 
@@ -42,7 +42,8 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: [APIKeyMiddleware(apiKey: apiKey)] + middlewares + [RangeHeadersMiddleware()]
+            middlewares: [SecretRedactingMiddleware(), APIKeyMiddleware(apiKey: apiKey)] + middlewares
+                + [RangeHeadersMiddleware()]
         )
     }
 
@@ -57,7 +58,8 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: [BearerTokenMiddleware(token: accessToken)] + middlewares + [RangeHeadersMiddleware()]
+            middlewares: [SecretRedactingMiddleware(), BearerTokenMiddleware(token: accessToken)] + middlewares
+                + [RangeHeadersMiddleware()]
         )
     }
 }

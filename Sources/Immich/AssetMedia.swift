@@ -138,12 +138,15 @@ extension Client {
         var fields = HTTPFields()
         if let etag = options.ifNoneMatch.nonEmpty { fields[.ifNoneMatch] = etag }
         let exchange = RangeExchange(operationID: operationID, fields: fields)
-        let (status, payloadHeaders, body) = try await RangeExchange.$current.withValue(exchange) {
-            try await request()
+        let (status, payloadHeaders, body) = try await SecretRedaction.redacting {
+            try await RangeExchange.$current.withValue(exchange) {
+                try await request()
+            }
         }
         let headers = payloadHeaders ?? exchange.responseFields ?? HTTPFields()
         if status == 304 { throw NotModifiedError(etag: headers[.eTag]) }
-        guard status == 200, let body else { throw ImmichError.unexpectedStatus(status, operation: operationID) }
+        guard status == 200, var body else { throw ImmichError.unexpectedStatus(status, operation: operationID) }
+        body = body.redactingErrors()
 
         var length: Int64?
         if case .known(let n) = body.length { length = n }

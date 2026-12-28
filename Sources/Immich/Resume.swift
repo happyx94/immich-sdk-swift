@@ -200,8 +200,10 @@ extension Client {
             fields[.ifRange] = state.validator
         }
         let exchange = RangeExchange(operationID: source.operation, fields: fields)
-        let (status, payloadHeaders, body) = try await RangeExchange.$current.withValue(exchange) {
-            try await self.requestDownload(id: id, source: source, link: link)
+        let (status, payloadHeaders, body) = try await SecretRedaction.redacting {
+            try await RangeExchange.$current.withValue(exchange) {
+                try await self.requestDownload(id: id, source: source, link: link)
+            }
         }
         let headers = payloadHeaders ?? exchange.responseFields ?? HTTPFields()
 
@@ -278,7 +280,7 @@ extension Client {
                 try? FileManager.default.removeItem(at: part)
                 try? FileManager.default.removeItem(at: meta)
             }
-            throw error
+            throw SecretRedaction.redact(error)
         }
         return .done(size, counter)
     }

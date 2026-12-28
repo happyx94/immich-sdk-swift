@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.16
+
+Still generated from Immich v4.0.1.
+
+- Errors no longer show shared-link keys and slugs, or a password in the server URL. They read `REDACTED` in the
+  request path, the operation input and the underlying `URLError`. Error types, operation IDs and codes are unchanged.
+- Covered: every error from the download helpers, plus transport errors and dropped downloads from any call on a
+  client made with this package's initializers.
+- New `ImmichAPI.redactingSecrets(_:)` for the rest: a generated call that fails after the response arrived, for
+  example on a body it can't decode, throws an error the client never sees.
+
 ## 0.1.15
 
 Still generated from Immich v4.0.1.
