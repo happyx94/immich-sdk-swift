@@ -138,6 +138,19 @@ so a failed download never leaves a partial file at the destination. On Apple pl
 URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you need streaming
 there.
 
+`downloadAsset(id:to:progress:)` and `assetThumbnail(id:size:progress:)` report download progress: bytes received
+and the `Content-Length` (`totalBytes` is nil when the server sent none, or when more arrives than announced because a
+proxy compressed the response). Calls come at most once per 1% (and at least 256 KiB apart), plus once when the whole
+body has arrived, on the task running the download, one at a time. On Apple platforms that follows the network. With
+URLSession on Linux and Android the response is complete before the first chunk is handed over, so progress there
+runs to the end right after the transfer.
+
+```swift
+try await client.downloadAsset(id: id, to: destination) { p in
+    print(p.bytesReceived, p.fractionCompleted ?? 0)
+}
+```
+
 `searchAssetPages(_:)` and `searchSmartPages(_:)` follow Immich's paging for you: `nextCursor` for the newer request
 shape (`filter`, `orderBy`, `cursor`) and `nextPage` for the older flat fields. The newer shape needs Immich v3.2 for
 metadata search and v4 for smart search. On v3.2 to v3.x, smart search with `filter` set returns the first page with

@@ -144,6 +144,14 @@ final class IntegrationTests: XCTestCase {
         XCTAssertEqual(written, Int64(data.count))
         XCTAssertEqual(try Data(contentsOf: copy), data)
 
+        // Again with progress.
+        let calls = DownloadCalls()
+        let withProgress = try await client.downloadAsset(id: up.id, to: copy) { calls.record($0) }
+        XCTAssertEqual(withProgress, Int64(data.count))
+        let lastCall = try XCTUnwrap(calls.all.last, "no download progress")
+        XCTAssertEqual(lastCall.bytesReceived, Int64(data.count))
+        XCTAssertTrue(lastCall.totalBytes == nil || lastCall.totalBytes == Int64(data.count), "\(lastCall)")
+
         // Two more assets, so paging one per page takes at least three pages.
         var ids = [up.id]
         for i in 0..<2 {

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.11
+
+Still generated from Immich v4.0.1.
+
+- Download progress. New overloads `downloadAsset(id:to:edited:progress:)` and
+  `assetThumbnail(id:size:edited:maxBytes:progress:)`; the old ones are unchanged.
+- Progress (`DownloadProgress`) is the bytes received and the `Content-Length`, if any. Calls come at most once per
+  1% (and at least 256 KiB apart), plus once when the body is complete, on the task running the download. Values
+  only go up, and a download that fails gets no final call. `fractionCompleted` is optional here, unlike on
+  `UploadProgress`, because the length may not be known.
+- On Apple platforms the default transport streams, so progress follows the network. URLSession on Linux and Android
+  hands over the response only once it's complete.
+
 ## 0.1.10
 
 Still generated from Immich v4.0.1.
