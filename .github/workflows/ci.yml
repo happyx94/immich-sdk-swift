@@ -45,6 +45,23 @@ jobs:
           REDIRECT_TEST_REQUIRED: "1"
         run: swift test
 
+  docs:
+    name: Docs (DocC, warnings as errors)
+    runs-on: ubuntu-latest
+    # The generated client is large, so symbol extraction takes a while.
+    timeout-minutes: 45
+    # Newer DocC catches more, and Swift Package Index builds docs with a recent toolchain.
+    container: swift:6.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The plugin is added only here so apps using the package don't pull it in.
+      - name: Add swift-docc-plugin
+        run: swift package add-dependency https://github.com/swiftlang/swift-docc-plugin --up-to-next-minor-from 1.4.0
+      - name: Build docs
+        run: swift package generate-documentation --target Immich --warnings-as-errors
+
   android:
     name: Android (build)
     runs-on: ubuntu-24.04
