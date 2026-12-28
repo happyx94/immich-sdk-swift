@@ -63,9 +63,10 @@ let thumbnail = try await client.assetThumbnail(id: upload.id, size: .preview)
 ```
 
 ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:)`` reads the file in chunks as it's sent instead of loading it
-into memory. On Apple platforms the request streams; on Linux, URLSession collects the whole request before sending,
-so pass an AsyncHTTPClient transport there for large videos. To set the file name or dates yourself, pass
-``ImmichAPI/fileBody(at:chunkSize:)`` to ``Client/uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:checksum:)``.
+into memory. On Apple platforms the request streams; on Linux, URLSession collects the whole request before sending, so
+pass the AsyncHTTPClient transport from `Examples/AsyncHTTPClient` there for large videos. To set the file name or dates
+yourself, pass ``ImmichAPI/fileBody(at:chunkSize:)`` to
+``Client/uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:checksum:)``.
 
 ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:)`` also reads the file once beforehand for its SHA-1 and sends
 that as `x-immich-checksum`, so a server that already has the file skips storing it and answers with a duplicate.
@@ -77,9 +78,9 @@ Pass `sendChecksum: false` to skip the extra read. To avoid sending files the se
 ``Client/uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:onProgress:)``.
 
 ``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
-into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it
-streams; on Linux, URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you
-need streaming there.
+into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it streams;
+on Linux, URLSession loads the whole response into memory first, so pass the AsyncHTTPClient transport from
+`Examples/AsyncHTTPClient` if you need streaming there.
 
 ``Client/assetThumbnail(id:size:edited:maxBytes:)`` returns the thumbnail, preview or full-size image as `Data` (WebP
 or JPEG, depending on the server's settings). Immich makes these in a background job, so right after an upload it can

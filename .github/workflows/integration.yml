@@ -28,6 +28,7 @@ jobs:
         run: |
           swift --version
           swift build --build-tests
+          swift build --build-tests --package-path Examples/AsyncHTTPClient
 
       - name: Start Immich
         run: |
@@ -51,6 +52,11 @@ jobs:
         env:
           IMMICH_TEST_URL: http://127.0.0.1:2283
         run: swift test --skip-build --filter IntegrationTests
+
+      - name: Test through the AsyncHTTPClient transport
+        env:
+          IMMICH_TEST_URL: http://127.0.0.1:2283
+        run: swift test --skip-build --package-path Examples/AsyncHTTPClient --filter IntegrationTests
 
       - name: Server logs
         if: failure()

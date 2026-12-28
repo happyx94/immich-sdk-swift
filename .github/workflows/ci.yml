@@ -45,6 +45,40 @@ jobs:
           REDIRECT_TEST_REQUIRED: "1"
         run: swift test
 
+  asynchttpclient:
+    name: AsyncHTTPClient transport (Swift ${{ matrix.swift }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: swift:${{ matrix.swift }}
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.0", "6.4"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: swift build --build-tests --package-path Examples/AsyncHTTPClient
+      - name: Start stream test server
+        run: |
+          command -v python3 >/dev/null || (apt-get update -qq && apt-get install -y -qq python3)
+          nohup python3 Examples/AsyncHTTPClient/scripts/stream_test_server.py 8093 8094 > stream-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8094/echo')" 2>/dev/null && exit 0
+            sleep 1
+          done
+          cat stream-server.log
+          exit 1
+      - name: Test
+        env:
+          STREAM_TEST_SERVER: http://127.0.0.1:8093
+          STREAM_TEST_REQUIRED: "1"
+        run: swift test --skip-build --package-path Examples/AsyncHTTPClient
+      - name: Show stream test server log
+        if: failure()
+        run: cat stream-server.log || true
+
   docs:
     name: Docs (DocC, warnings as errors)
     runs-on: ubuntu-latest

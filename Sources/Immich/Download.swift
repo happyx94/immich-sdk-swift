@@ -99,7 +99,7 @@ extension Client {
     /// the partial file is removed and `destination` is left as it was.
     ///
     /// On Apple platforms the default transport streams the response. On Linux, URLSession loads the whole response
-    /// into memory first; to stream there, pass an AsyncHTTPClient transport.
+    /// into memory first; to stream there, pass the AsyncHTTPClient transport from `Examples/AsyncHTTPClient`.
     ///
     /// - Parameters:
     ///   - id: The asset ID.
@@ -121,7 +121,8 @@ extension Client {
     /// Calls happen on the task running this method, one at a time, as each chunk is handed over, so keep them quick.
     /// On Apple platforms the default transport streams the response, so progress follows the network. With
     /// URLSession on Linux and Android the whole response arrives before the first chunk, so there progress runs from
-    /// 0 to the end right after the transfer; pass an AsyncHTTPClient transport to follow the network there.
+    /// 0 to the end right after the transfer; pass the AsyncHTTPClient transport from `Examples/AsyncHTTPClient` to
+    /// follow the network there.
     @discardableResult
     public func downloadAsset(
         id: String,

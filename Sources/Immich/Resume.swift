@@ -81,8 +81,8 @@ extension Client {
     /// A partial file is only resumed by a call for the same asset ID and source.
     ///
     /// Resuming needs a transport that streams. URLSession on Linux and Android hands over a response only once it
-    /// has all arrived, so with the default transport there a dropped connection leaves nothing to resume; pass an
-    /// AsyncHTTPClient transport if you need it there.
+    /// has all arrived, so with the default transport there a dropped connection leaves nothing to resume; pass the
+    /// AsyncHTTPClient transport from `Examples/AsyncHTTPClient` if you need it there.
     ///
     /// Don't run two calls for the same destination at once.
     ///

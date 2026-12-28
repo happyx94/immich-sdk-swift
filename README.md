@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.12"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.13"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.10 | v4.0.1 |
+| 0.1.0 to 0.1.13 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -91,10 +91,10 @@ endpoints (`pingServer`, `login`) use `Client(serverURL:)`. `Client` is also ava
 clashes with something in your app.
 
 `uploadAsset(fileURL:)` reads the file in chunks as it's sent, so it doesn't load it into memory first. On Apple
-platforms the request streams; on Linux, URLSession collects the whole request before sending, so pass an
-AsyncHTTPClient transport there for large videos. To choose the file name or dates yourself, pass
-`ImmichAPI.fileBody(at:)` to `uploadAsset(body:filename:createdAt:)`. If the file changes size mid-upload, the
-upload throws `FileChangedDuringUploadError` rather than sending part of it.
+platforms the request streams; on Linux, URLSession collects the whole request before sending, so pass the
+AsyncHTTPClient transport from `Examples/AsyncHTTPClient` there for large videos. To choose the file name or dates
+yourself, pass `ImmichAPI.fileBody(at:)` to `uploadAsset(body:filename:createdAt:)`. If the file changes size
+mid-upload, the upload throws `FileChangedDuringUploadError` rather than sending part of it.
 
 Before sending, `uploadAsset(fileURL:)` reads the file once to compute its SHA-1 and sends it as `x-immich-checksum`.
 If the server already has that file, it skips storing and processing it and answers with a duplicate (`isDuplicate`
@@ -134,9 +134,9 @@ let results = await client.uploadMissing(fileURLs: urls, onResult: nil) { p in
 ```
 
 `downloadAsset(id:to:)` writes to a temporary file next to the destination and moves it into place when it's complete,
-so a failed download never leaves a partial file at the destination. On Apple platforms it streams; on Linux,
-URLSession loads the whole response into memory first, so pass an AsyncHTTPClient transport if you need streaming
-there.
+so a failed download never leaves a partial file at the destination. On Apple platforms it streams; on Linux, URLSession
+loads the whole response into memory first, so pass the AsyncHTTPClient transport from `Examples/AsyncHTTPClient` if you
+need streaming there.
 
 `downloadAsset(id:to:progress:)` and `assetThumbnail(id:size:progress:)` report download progress: bytes received
 and the `Content-Length` (`totalBytes` is nil when the server sent none, or when more arrives than announced because a
@@ -158,7 +158,7 @@ For big files on a flaky connection, `resumableDownload(id:to:source:progress:)`
 `destination.part` and asks only for the rest next time (`Range` plus `If-Range`, so a file that changed on the server
 starts over). It checks the final size before moving the file into place. Immich supports ranges for originals and
 playback videos. It needs a transport that streams: URLSession on Linux and Android delivers the body only once it
-has all arrived, so use an AsyncHTTPClient transport there if you want resuming.
+has all arrived, so use the AsyncHTTPClient transport from `Examples/AsyncHTTPClient` there if you want resuming.
 
 ```swift
 while true {
@@ -190,6 +190,18 @@ https URL.
 If you build the client with the generated `Client.init(serverURL:configuration:transport:middlewares:)`, pass
 `configuration: ImmichAPI.configuration`. Immich sends dates with milliseconds, which the runtime's default date
 transcoder rejects.
+
+## Streaming on Linux and Android
+
+URLSession on Linux and Android collects whole requests and responses, so progress there jumps to the end and
+`resumableDownload` has nothing to resume after a dropped connection. `Examples/AsyncHTTPClient` has a small
+AsyncHTTPClient transport that streams both ways and follows redirects with the same credential rules as the default
+transport. It's a separate package so apps that don't need it never fetch SwiftNIO. Copy its one source file into your
+app, or see its README.
+
+```swift
+let client = Client(serverURL: url, apiKey: key, transport: ImmichAsyncHTTPClientTransport())
+```
 
 ## What's generated and what isn't
 

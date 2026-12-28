@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.13
+
+Still generated from Immich v4.0.1. The library itself is unchanged apart from docs.
+
+- New `Examples/AsyncHTTPClient` package with `ImmichAsyncHTTPClientTransport`, a transport on AsyncHTTPClient that
+  streams requests and responses. On Linux and Android that gives download progress that follows the network,
+  `resumableDownload` that can pick up after a dropped connection, and upload progress that tracks the bytes sent
+  instead of reaching the end before anything goes out.
+- It follows redirects itself with the same rules as the default transport, dropping `Authorization`,
+  `Proxy-Authorization`, `x-api-key` and `Cookie` when a redirect leaves the origin. AsyncHTTPClient's own redirect
+  handling keeps `x-api-key`.
+- It's a separate package, not a product of this one, so apps using only `Immich` don't fetch SwiftNIO and
+  AsyncHTTPClient. Copy the one source file (it needs async-http-client, swift-nio, swift-http-types and
+  swift-openapi-runtime) or depend on the directory by path.
+- CI runs its tests against a local test server on Swift 6.0 and 6.4, and the integration job runs uploads,
+  downloads and a resumed download through it against a real Immich server.
+
 ## 0.1.12
 
 Still generated from Immich v4.0.1.
