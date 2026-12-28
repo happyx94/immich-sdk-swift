@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.7"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.12"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -148,6 +148,26 @@ runs to the end right after the transfer.
 ```swift
 try await client.downloadAsset(id: id, to: destination) { p in
     print(p.bytesReceived, p.fractionCompleted ?? 0)
+}
+```
+
+`downloadVideoPlayback(id:to:)` gets a video's playback file (the transcoded version if Immich made one), with the
+same progress option.
+
+For big files on a flaky connection, `resumableDownload(id:to:source:progress:)` keeps what it got in
+`destination.part` and asks only for the rest next time (`Range` plus `If-Range`, so a file that changed on the server
+starts over). It checks the final size before moving the file into place. Immich supports ranges for originals and
+playback videos. It needs a transport that streams: URLSession on Linux and Android delivers the body only once it
+has all arrived, so use an AsyncHTTPClient transport there if you want resuming.
+
+```swift
+while true {
+    do {
+        try await client.resumableDownload(id: id, to: destination, source: .videoPlayback)
+        break
+    } catch is URLError, is IncompleteDownloadError {
+        try await Task.sleep(for: .seconds(5))
+    }
 }
 ```
 

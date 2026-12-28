@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.12
+
+Still generated from Immich v4.0.1.
+
+- `downloadVideoPlayback(id:to:)` and `downloadVideoPlayback(id:to:progress:)` download an asset's playback video
+  (`/assets/{id}/video/playback`): the transcoded version if Immich made one, otherwise the original. A photo gets a
+  404.
+- `resumableDownload(id:to:source:progress:)` downloads an original or playback video to `destination.part` and picks
+  up where it left off next time, with `Range` and `If-Range`. A 206 that lines up is appended, a 200 starts over,
+  and the final size is checked. Immich v4.0.1 serves both with an `ETag` and supports ranges for both (Express
+  `sendFile`). Thumbnails aren't covered, since they can redirect to the original.
+- Resuming needs a streaming transport, so on Linux and Android use AsyncHTTPClient rather than URLSession.
+- The `Client` initializers in this package add a small middleware for this. Nothing else changes for existing calls.
+
 ## 0.1.11
 
 Still generated from Immich v4.0.1.

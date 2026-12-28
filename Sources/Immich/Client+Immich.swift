@@ -18,7 +18,7 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: middlewares
+            middlewares: middlewares + [RangeHeadersMiddleware()]
         )
     }
 
@@ -30,7 +30,8 @@ extension Client {
     ///   - apiKey: An API key created under Account Settings > API Keys.
     ///   - transport: The HTTP transport. Defaults to `ImmichAPI.defaultTransport()`, which drops credentials on
     ///     cross-origin redirects.
-    ///   - middlewares: Extra middlewares, run after the one that adds the API key.
+    ///   - middlewares: Extra middlewares, run after the one that adds the API key. They don't see the range
+    ///     headers that ``resumableDownload(id:to:source:progress:)`` adds.
     public init(
         serverURL: URL,
         apiKey: String,
@@ -41,7 +42,7 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: [APIKeyMiddleware(apiKey: apiKey)] + middlewares
+            middlewares: [APIKeyMiddleware(apiKey: apiKey)] + middlewares + [RangeHeadersMiddleware()]
         )
     }
 
@@ -56,7 +57,7 @@ extension Client {
             serverURL: ImmichAPI.apiURL(for: serverURL),
             configuration: ImmichAPI.configuration,
             transport: transport,
-            middlewares: [BearerTokenMiddleware(token: accessToken)] + middlewares
+            middlewares: [BearerTokenMiddleware(token: accessToken)] + middlewares + [RangeHeadersMiddleware()]
         )
     }
 }

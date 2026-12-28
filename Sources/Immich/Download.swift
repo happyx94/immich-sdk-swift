@@ -222,8 +222,16 @@ final class DownloadCounter: @unchecked Sendable {
     /// `received` at the last report, -1 before the first.
     private var last: Int64 = -1
 
-    init(length: HTTPBody.Length, handler: @escaping @Sendable (Client.DownloadProgress) -> Void) {
+    convenience init(length: HTTPBody.Length, handler: @escaping @Sendable (Client.DownloadProgress) -> Void) {
+        var total: Int64?
         if case .known(let n) = length { total = n }
+        self.init(total: total, startingAt: 0, handler: handler)
+    }
+
+    /// A counter for a download that continues after `offset` bytes received earlier. `total` includes them.
+    init(total: Int64?, startingAt offset: Int64, handler: @escaping @Sendable (Client.DownloadProgress) -> Void) {
+        self.total = total
+        received = offset
         step = Swift.max((total ?? 0) / 100, ProgressThrottle.minimumStep)
         self.handler = handler
     }

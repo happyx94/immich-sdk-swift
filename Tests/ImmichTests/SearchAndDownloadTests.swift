@@ -25,10 +25,15 @@ actor ScriptedTransport: ClientTransport {
         var status: HTTPResponse.Status = .ok
         var contentType = "application/json"
         var body: HTTPBody
-        init(status: HTTPResponse.Status = .ok, contentType: String = "application/json", body: HTTPBody) {
+        var headers: HTTPFields
+        init(
+            status: HTTPResponse.Status = .ok, contentType: String = "application/json", body: HTTPBody,
+            headers: HTTPFields = [:]
+        ) {
             self.status = status
             self.contentType = contentType
             self.body = body
+            self.headers = headers
         }
         init(json: String) { self.init(body: HTTPBody(json)) }
     }
@@ -51,7 +56,7 @@ actor ScriptedTransport: ClientTransport {
         requests.append((request, data))
         guard !replies.isEmpty else { throw URLError(.badServerResponse) }
         let reply = replies.removeFirst()
-        var response = HTTPResponse(status: reply.status)
+        var response = HTTPResponse(status: reply.status, headerFields: reply.headers)
         response.headerFields[.contentType] = reply.contentType
         return (response, reply.body)
     }

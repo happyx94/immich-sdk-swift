@@ -1,6 +1,11 @@
 import Foundation
+import HTTPTypes
 import OpenAPIRuntime
 import XCTest
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
 
 import Immich
 
@@ -169,8 +174,66 @@ final class IntegrationTests: XCTestCase {
             throw error
         }
 
+        // A video, for playback and resumable downloads. The bytes are random, so Immich can't transcode it and
+        // playback serves the original file.
+        let video = Data((0..<(3 << 20) + 517).map { _ in UInt8.random(in: 0...255) })
+        let videoUp = try await client.uploadAsset(data: video, filename: "integration.mp4", createdAt: Date())
+        ids.append(videoUp.id)
+        do {
+            try await checkVideo(client, id: videoUp.id, photoID: up.id, video: video, url: url, apiKey: key.secret)
+        } catch {
+            _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
+            throw error
+        }
+
         let deleted = try await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
         guard case .noContent = deleted else { return XCTFail("delete: \(deleted)") }
+    }
+
+    func checkVideo(_ client: Client, id: String, photoID: String, video: Data, url: URL, apiKey: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("integration-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let played = directory.appendingPathComponent("played.mp4")
+        let calls = DownloadCalls()
+        let written = try await client.downloadVideoPlayback(id: id, to: played) { calls.record($0) }
+        XCTAssertEqual(written, Int64(video.count))
+        XCTAssertEqual(try Data(contentsOf: played), video)
+        XCTAssertEqual(calls.all.last?.bytesReceived, Int64(video.count))
+        do {
+            try await client.downloadVideoPlayback(id: photoID, to: directory.appendingPathComponent("photo.mp4"))
+            XCTFail("playback of a photo succeeded")
+        } catch ImmichError.unexpectedStatus(let status, _) {
+            XCTAssertEqual(status, 404)
+        }
+
+        let resumedVideo = directory.appendingPathComponent("resumed-video.mp4")
+        let size = try await client.resumableDownload(id: id, to: resumedVideo, source: .videoPlayback)
+        XCTAssertEqual(size, Int64(video.count))
+        XCTAssertEqual(try Data(contentsOf: resumedVideo), video)
+
+        // Cut the first download of the original off partway, then resume it.
+        let cut = CutTransport(base: ImmichAPI.defaultTransport(), after: 1 << 20)
+        let cutClient = Client(serverURL: url, apiKey: apiKey, transport: cut)
+        let resumed = directory.appendingPathComponent("resumed.mp4")
+        do {
+            try await cutClient.resumableDownload(id: id, to: resumed)
+            XCTFail("cut-off download succeeded")
+        } catch {}
+        let have = try XCTUnwrap(
+            FileManager.default.attributesOfItem(atPath: resumed.path + ".part")[.size] as? NSNumber
+        ).int64Value
+        XCTAssertEqual(have, 1 << 20)
+        let resumeCalls = DownloadCalls()
+        let total = try await cutClient.resumableDownload(id: id, to: resumed) { resumeCalls.record($0) }
+        XCTAssertEqual(total, Int64(video.count))
+        XCTAssertEqual(try Data(contentsOf: resumed), video)
+        let last = await cut.last
+        XCTAssertEqual(last?.range, "bytes=\(have)-")
+        XCTAssertEqual(last?.status, 206)
+        XCTAssertEqual(resumeCalls.all.last, .init(bytesReceived: total, totalBytes: total))
+        XCTAssertGreaterThan(resumeCalls.all.first?.bytesReceived ?? 0, have)
     }
 
     func checkThumbnailsAndPaging(_ client: Client, ids: [String]) async throws {
@@ -222,5 +285,50 @@ final class IntegrationTests: XCTestCase {
         }
         XCTAssertEqual(cursorIDs.sorted(), ids.sorted(), "cursor paging")
         XCTAssertGreaterThanOrEqual(cursorPages, 3)
+    }
+}
+
+/// Cuts off the first 200 response body after `after` bytes, and records the range and status of the last request.
+actor CutTransport: ClientTransport {
+    let base: any ClientTransport
+    let after: Int
+    private var done = false
+    private(set) var last: (range: String?, status: Int)?
+
+    init(base: any ClientTransport, after: Int) {
+        self.base = base
+        self.after = after
+    }
+
+    func send(
+        _ request: HTTPRequest,
+        body: HTTPBody?,
+        baseURL: URL,
+        operationID: String
+    ) async throws -> (HTTPResponse, HTTPBody?) {
+        let (response, responseBody) = try await base.send(
+            request, body: body, baseURL: baseURL, operationID: operationID)
+        last = (request.headerFields[.range], response.status.code)
+        guard !done, response.status == .ok, let responseBody else { return (response, responseBody) }
+        done = true
+        let limit = after
+        let stream = AsyncThrowingStream<ArraySlice<UInt8>, any Error> { continuation in
+            let task = Task {
+                var left = limit
+                do {
+                    for try await chunk in responseBody {
+                        let part = chunk.prefix(left)
+                        if !part.isEmpty { continuation.yield(ArraySlice(part)) }
+                        left -= part.count
+                        if left == 0 { break }
+                    }
+                    continuation.finish(throwing: URLError(.networkConnectionLost))
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+        return (response, HTTPBody(stream, length: responseBody.length, iterationBehavior: .single))
     }
 }
