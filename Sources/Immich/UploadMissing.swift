@@ -34,6 +34,29 @@ extension Client {
         }
     }
 
+    /// A progress update from
+    /// ``uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:onProgress:)``.
+    public struct UploadMissingProgress: Sendable, Hashable {
+        /// The file being sent, as passed in.
+        public var fileURL: URL
+        /// That file's progress. It starts again from zero when another copy with the same contents is sent after
+        /// this one failed.
+        public var file: UploadProgress
+        /// Bytes sent so far for every file in this call that is being sent or was sent. The bytes of an upload that
+        /// failed are taken out again, so this can go down.
+        public var allBytesSent: Int64
+        /// The total size of the files to send that are known so far. It grows as each batch is checked, and goes
+        /// down when a file fails for good.
+        public var allBytesQueued: Int64
+
+        public init(fileURL: URL, file: UploadProgress, allBytesSent: Int64, allBytesQueued: Int64) {
+            self.fileURL = fileURL
+            self.file = file
+            self.allBytesSent = allBytesSent
+            self.allBytesQueued = allBytesQueued
+        }
+    }
+
     /// Uploads the files the server doesn't have yet and skips the rest without sending them.
     ///
     /// Works in batches of `batchSize`: it reads each file once to compute its SHA-1, asks the server which of those
@@ -70,7 +93,30 @@ extension Client {
     ) async -> [UploadMissingResult] {
         await uploadMissing(
             fileURLs: fileURLs, isFavorite: isFavorite, batchSize: batchSize,
-            maxConcurrentUploads: maxConcurrentUploads, onResult: onResult,
+            maxConcurrentUploads: maxConcurrentUploads, onResult: onResult, onProgress: nil,
+            hash: { try await ImmichAPI.sha1Checksum(for: $0) })
+    }
+
+    /// Uploads the files the server doesn't have yet, like
+    /// ``uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:)``, and reports bytes sent.
+    ///
+    /// `onProgress` is called as files are sent: for each upload at most once per 1% of the file (and at least
+    /// 256 KiB apart), plus once when the whole file has been read. Each update also has running totals for the whole
+    /// call. Bytes are counted as ``uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` does, so on Linux and
+    /// Android it tracks reading the file rather than the network. Calls don't overlap each other or `onResult`
+    /// calls, so keep both quick: a slow callback holds up the uploads. A file's progress calls all come before its
+    /// result, and none come after this returns. Pass `onResult: nil` if you only want progress.
+    public func uploadMissing(
+        fileURLs: [URL],
+        isFavorite: Bool = false,
+        batchSize: Int = 500,
+        maxConcurrentUploads: Int = 2,
+        onResult: (@Sendable (UploadMissingResult) -> Void)?,
+        onProgress: @escaping @Sendable (UploadMissingProgress) -> Void
+    ) async -> [UploadMissingResult] {
+        await uploadMissing(
+            fileURLs: fileURLs, isFavorite: isFavorite, batchSize: batchSize,
+            maxConcurrentUploads: maxConcurrentUploads, onResult: onResult, onProgress: onProgress,
             hash: { try await ImmichAPI.sha1Checksum(for: $0) })
     }
 
@@ -81,15 +127,22 @@ extension Client {
         batchSize: Int,
         maxConcurrentUploads: Int,
         onResult: (@Sendable (UploadMissingResult) -> Void)?,
+        onProgress: (@Sendable (UploadMissingProgress) -> Void)? = nil,
         hash: @escaping @Sendable (UploadFile) async throws -> String
     ) async -> [UploadMissingResult] {
         precondition(batchSize > 0, "batchSize must be greater than zero")
         precondition(maxConcurrentUploads > 0, "maxConcurrentUploads must be greater than zero")
 
+        let tracker = onProgress.map { UploadProgressTracker(onProgress: $0) }
         var results = [UploadMissingResult?](repeating: nil, count: fileURLs.count)
         func record(_ index: Int, _ result: UploadMissingResult) {
             results[index] = result
-            onResult?(result)
+            guard let onResult else { return }
+            if let tracker {
+                tracker.withLock { onResult(result) }
+            } else {
+                onResult(result)
+            }
         }
 
         let ranges = stride(from: 0, to: fileURLs.count, by: batchSize).map {
@@ -102,14 +155,14 @@ extension Client {
                 guard position + 1 < ranges.count else {
                     await uploadMissingBatch(
                         hashed, fileURLs: fileURLs, isFavorite: isFavorite,
-                        maxConcurrentUploads: maxConcurrentUploads, onResult: { record($0, $1) })
+                        maxConcurrentUploads: maxConcurrentUploads, tracker: tracker, onResult: { record($0, $1) })
                     break
                 }
                 // Hash the next batch while this one is checked and uploaded. Cancelling the task cancels both.
                 async let next = Self.hashBatch(fileURLs, range: ranges[position + 1], hash: hash)
                 await uploadMissingBatch(
                     hashed, fileURLs: fileURLs, isFavorite: isFavorite, maxConcurrentUploads: maxConcurrentUploads,
-                    onResult: { record($0, $1) })
+                    tracker: tracker, onResult: { record($0, $1) })
                 hashed = await next
             }
         }
@@ -172,6 +225,7 @@ extension Client {
         fileURLs: [URL],
         isFavorite: Bool,
         maxConcurrentUploads: Int,
+        tracker: UploadProgressTracker?,
         onResult: (Int, UploadMissingResult) -> Void
     ) async {
         if batch.cancelled || Task.isCancelled { return }
@@ -229,13 +283,16 @@ extension Client {
             }
         }
 
+        // One upload per group, so each group's size counts once.
+        tracker?.queue(toUpload.reduce(0) { $0 + $1[0].file.size })
+
         // Upload, a limited number of groups at a time. Results are recorded here, so onResult calls don't overlap.
         await withTaskGroup(of: [(Int, UploadMissingResult)].self) { taskGroup in
             var pending = toUpload.makeIterator()
             func addNext() -> Bool {
                 guard !Task.isCancelled, let group = pending.next() else { return false }
                 taskGroup.addTask {
-                    await uploadGroup(group, fileURLs: fileURLs, isFavorite: isFavorite)
+                    await uploadGroup(group, fileURLs: fileURLs, isFavorite: isFavorite, tracker: tracker)
                 }
                 return true
             }
@@ -250,14 +307,27 @@ extension Client {
                 }
                 _ = addNext()
             }
+            // Groups that never started (cancelled) won't be sent.
+            if let tracker {
+                var left: Int64 = 0
+                while let group = pending.next() { left += group[0].file.size }
+                tracker.queue(-left)
+            }
         }
     }
 
     /// Uploads the first file of a group of identical files and reports the others as already on the server. If a
     /// copy can't be read or changed since it was hashed, the next copy is tried. Any other error fails the group,
     /// since sending the same bytes again would most likely fail the same way.
-    private func uploadGroup(_ group: [HashedFile], fileURLs: [URL], isFavorite: Bool) async -> [(Int, UploadMissingResult)] {
+    ///
+    /// For progress, the group counts as one file of the first copy's size: it's taken out of the queued total only
+    /// when no copy got through.
+    private func uploadGroup(
+        _ group: [HashedFile], fileURLs: [URL], isFavorite: Bool, tracker: UploadProgressTracker?
+    ) async -> [(Int, UploadMissingResult)] {
         var results: [(Int, UploadMissingResult)] = []
+        var sent = false
+        defer { if !sent { tracker?.queue(-group[0].file.size) } }
         for (position, hashed) in group.enumerated() {
             let url = fileURLs[hashed.index]
             if Task.isCancelled {
@@ -268,8 +338,13 @@ extension Client {
                 }
                 return results
             }
+            let attempt = tracker?.attempt(url)
+            var report: (@Sendable (UploadProgress) -> Void)?
+            if let attempt { report = { attempt.report($0) } }
             do {
-                let uploaded = try await uploadAsset(file: hashed.file, checksum: hashed.checksum, isFavorite: isFavorite)
+                let uploaded = try await uploadAsset(
+                    file: hashed.file, checksum: hashed.checksum, isFavorite: isFavorite, progress: report)
+                sent = true
                 // A duplicate here means someone else uploaded the same file after the check.
                 let outcome: UploadMissingResult.Outcome =
                     uploaded.isDuplicate
@@ -283,6 +358,7 @@ extension Client {
                 }
                 return results
             } catch {
+                attempt?.undo()
                 results.append((hashed.index, UploadMissingResult(fileURL: url, checksum: hashed.checksum, outcome: .failed(error))))
                 if !Self.isLocalFileError(error) {
                     for rest in group[(position + 1)...] {
@@ -313,6 +389,69 @@ extension Client {
         if let urlError = error as? URLError, urlError.code == .cancelled { return true }
         if let clientError = error as? ClientError { return isCancellation(clientError.underlyingError) }
         return false
+    }
+}
+
+/// Adds up progress across the uploads of one `uploadMissing` call. Its lock also serializes `onResult`, so the two
+/// callbacks never overlap.
+final class UploadProgressTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private let onProgress: @Sendable (Client.UploadMissingProgress) -> Void
+    private var sent: Int64 = 0
+    private var queued: Int64 = 0
+
+    init(onProgress: @escaping @Sendable (Client.UploadMissingProgress) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    /// Runs `body` under the lock. NSLock isn't re-entrant, so `body` must not call back into the tracker.
+    func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    /// Adds `bytes` to the queued total.
+    func queue(_ bytes: Int64) {
+        withLock { queued += bytes }
+    }
+
+    /// One upload of one file. `report` goes to the upload; `undo` takes its bytes out of the sent total if it failed,
+    /// and drops any report after it.
+    final class Attempt: @unchecked Sendable {
+        fileprivate let tracker: UploadProgressTracker
+        fileprivate let fileURL: URL
+        /// Bytes of this attempt in the sent total. Guarded by the tracker's lock.
+        fileprivate var counted: Int64 = 0
+        /// Set by `undo`, after which reports are dropped. Guarded by the tracker's lock.
+        fileprivate var undone = false
+
+        fileprivate init(tracker: UploadProgressTracker, fileURL: URL) {
+            self.tracker = tracker
+            self.fileURL = fileURL
+        }
+
+        func report(_ progress: Client.UploadProgress) {
+            tracker.withLock {
+                if undone { return }
+                tracker.sent += progress.bytesSent - counted
+                counted = progress.bytesSent
+                tracker.onProgress(
+                    .init(fileURL: fileURL, file: progress, allBytesSent: tracker.sent, allBytesQueued: tracker.queued))
+            }
+        }
+
+        func undo() {
+            tracker.withLock {
+                tracker.sent -= counted
+                counted = 0
+                undone = true
+            }
+        }
+    }
+
+    func attempt(_ fileURL: URL) -> Attempt {
+        Attempt(tracker: self, fileURL: fileURL)
     }
 }
 

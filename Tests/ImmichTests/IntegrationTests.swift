@@ -92,8 +92,16 @@ final class IntegrationTests: XCTestCase {
         try FileManager.default.createDirectory(at: newDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: newDirectory) }
         let newFile = newDirectory.appendingPathComponent("integration-new.jpg")
-        try Self.testJPEG().write(to: newFile)
-        let missing = await client.uploadMissing(fileURLs: [file, newFile])
+        let newData = Self.testJPEG()
+        try newData.write(to: newFile)
+        let progress = ProgressLog()
+        let missing = await client.uploadMissing(
+            fileURLs: [file, newFile], onResult: nil, onProgress: { progress.progress($0) })
+        let newSize = Int64(newData.count)
+        XCTAssertEqual(progress.last?.fileURL, newFile)
+        XCTAssertEqual(progress.last?.file, .init(bytesSent: newSize, totalBytes: newSize))
+        XCTAssertEqual(progress.last?.allBytesSent, newSize)
+        XCTAssertEqual(progress.last?.allBytesQueued, newSize)
         guard case .alreadyOnServer(up.id, false) = missing[0].outcome else {
             return XCTFail("uploadMissing on the uploaded file: \(missing[0].outcome)")
         }

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.9
+
+Still generated from Immich v4.0.1.
+
+- Upload progress. New overloads `uploadAsset(fileURL:isFavorite:sendChecksum:progress:)` and
+  `uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:onProgress:)`; the old ones are
+  unchanged.
+- Each upload reports the file bytes sent so far (`UploadProgress`): at most once per 1% of the file (and at least
+  256 KiB apart), plus once at the end. Nothing is reported after the call returns.
+- `uploadMissing` updates (`UploadMissingProgress`) also carry `allBytesSent` and `allBytesQueued` for the whole
+  call. The queued total grows as each batch is checked, and a failed upload's bytes are taken back out. Progress
+  and `onResult` calls never overlap.
+- Progress is counted as the streamed body is read, so it works with any transport. With URLSession on Linux and
+  Android the request is collected before it's sent, so there it reaches the end before the network transfer does.
+
 ## 0.1.8
 
 Still generated from Immich v4.0.1.

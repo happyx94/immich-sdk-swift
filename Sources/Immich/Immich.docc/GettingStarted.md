@@ -72,7 +72,9 @@ that as `x-immich-checksum`, so a server that already has the file skips storing
 Pass `sendChecksum: false` to skip the extra read. To avoid sending files the server has at all, use
 ``Client/uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:)``. It hashes the files, asks
 `checkBulkUpload` which ones are new and uploads only those, a few at a time, returning one
-``Client/UploadMissingResult`` per file.
+``Client/UploadMissingResult`` per file. Both have overloads that also report bytes sent:
+``Client/uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` and
+``Client/uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:onProgress:)``.
 
 ``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
 into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it

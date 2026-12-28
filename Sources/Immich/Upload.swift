@@ -10,6 +10,24 @@ extension Client {
         public var isDuplicate: Bool
     }
 
+    /// How much of one file has been sent.
+    public struct UploadProgress: Sendable, Hashable {
+        /// File bytes handed to the transport so far.
+        public var bytesSent: Int64
+        /// The file size.
+        public var totalBytes: Int64
+
+        public init(bytesSent: Int64, totalBytes: Int64) {
+            self.bytesSent = bytesSent
+            self.totalBytes = totalBytes
+        }
+
+        /// `bytesSent` as a fraction of `totalBytes`, from 0 to 1. An empty file counts as 1.
+        public var fractionCompleted: Double {
+            totalBytes > 0 ? Double(bytesSent) / Double(totalBytes) : 1
+        }
+    }
+
     /// Uploads a photo or video.
     ///
     /// Wraps `uploadAsset(_:)`, which takes a multipart body part by part.
@@ -92,31 +110,85 @@ extension Client {
     ///
     /// To set the file name or dates yourself, pass ``ImmichAPI/fileBody(at:chunkSize:)`` to
     /// ``uploadAsset(body:filename:createdAt:modifiedAt:isFavorite:checksum:)``.
-    public func uploadAsset(fileURL: URL, isFavorite: Bool = false, sendChecksum: Bool = true) async throws
-        -> UploadResult
-    {
+    public func uploadAsset(
+        fileURL: URL, isFavorite: Bool = false, sendChecksum: Bool = true
+    ) async throws -> UploadResult {
+        try await uploadAsset(fileURL: fileURL, isFavorite: isFavorite, sendChecksum: sendChecksum, progressHandler: nil)
+    }
+
+    /// Uploads a file from disk like ``uploadAsset(fileURL:isFavorite:sendChecksum:)``, and reports bytes sent.
+    ///
+    /// `progress` is called as the file is read for sending: at most once per 1% of the file (and at least 256 KiB
+    /// apart), plus once when the whole file has been read. It counts the file bytes handed to the transport, not the
+    /// multipart framing, and the checksum read isn't reported. With the default `URLSessionTransport` on Apple
+    /// platforms the request is streamed, so this runs a little ahead of the network (by about the size of the OS send
+    /// buffers). On Linux and Android the transport collects the whole request before sending it, so there progress
+    /// reaches the end before the network transfer starts. If the transport reads the body again (to resend it),
+    /// progress starts again from zero. Calls don't overlap, and none come after this returns or throws.
+    public func uploadAsset(
+        fileURL: URL, isFavorite: Bool = false, sendChecksum: Bool = true,
+        progress: @escaping @Sendable (UploadProgress) -> Void
+    ) async throws -> UploadResult {
+        try await uploadAsset(fileURL: fileURL, isFavorite: isFavorite, sendChecksum: sendChecksum, progressHandler: progress)
+    }
+
+    private func uploadAsset(
+        fileURL: URL, isFavorite: Bool, sendChecksum: Bool, progressHandler: (@Sendable (UploadProgress) -> Void)?
+    ) async throws -> UploadResult {
         let file = try UploadFile(fileURL)
         var checksum: String?
         if sendChecksum {
             checksum = try await ImmichAPI.sha1Checksum(for: file)
         }
-        return try await uploadAsset(file: file, checksum: checksum, isFavorite: isFavorite)
+        return try await uploadAsset(file: file, checksum: checksum, isFavorite: isFavorite, progress: progressHandler)
     }
 
     /// Uploads a file whose checksum, if any, was computed from `file`. With a checksum, the file must be unchanged
     /// since: same size isn't enough, because a file rewritten in place would go up under the old checksum and the
     /// server could drop it as a duplicate of the old content.
-    func uploadAsset(file: UploadFile, checksum: String?, isFavorite: Bool) async throws -> UploadResult {
+    func uploadAsset(
+        file: UploadFile, checksum: String?, isFavorite: Bool,
+        progress: (@Sendable (UploadProgress) -> Void)? = nil
+    ) async throws -> UploadResult {
         if checksum != nil {
             try file.checkUnchanged()
         }
+        // The transport can still read the body after the request has ended (on Apple a separate task writes it),
+        // so progress is shut off before returning: no call comes after this one ends.
+        let gate = progress.map(ProgressGate.init)
+        defer { gate?.close() }
+        var report: (@Sendable (UploadProgress) -> Void)?
+        if let gate { report = { gate.report($0) } }
         return try await uploadAsset(
-            body: ImmichAPI.fileBody(for: file, verify: checksum != nil),
+            body: ImmichAPI.fileBody(for: file, verify: checksum != nil, progress: report),
             filename: file.url.lastPathComponent,
             createdAt: file.created,
             modifiedAt: file.modified,
             isFavorite: isFavorite,
             checksum: checksum)
+    }
+}
+
+/// Passes progress on until closed. Its lock also makes `close` wait for a call in progress.
+private final class ProgressGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private let handler: @Sendable (Client.UploadProgress) -> Void
+    private var closed = false
+
+    init(_ handler: @escaping @Sendable (Client.UploadProgress) -> Void) {
+        self.handler = handler
+    }
+
+    func report(_ progress: Client.UploadProgress) {
+        lock.lock()
+        defer { lock.unlock() }
+        if !closed { handler(progress) }
+    }
+
+    func close() {
+        lock.lock()
+        closed = true
+        lock.unlock()
     }
 }
 

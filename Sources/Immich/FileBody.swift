@@ -17,10 +17,18 @@ extension ImmichAPI {
 
     /// With `verify`, each read of the body also checks at the end that the path still points at the same file, with
     /// the same modification date, as `file`. That catches a file replaced by rename after `file` was read.
-    static func fileBody(for file: UploadFile, verify: Bool = false, chunkSize: Int = 256 * 1024) -> HTTPBody {
+    ///
+    /// `progress`, if set, is called as the body is read, as described for
+    /// ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:)``.
+    static func fileBody(
+        for file: UploadFile, verify: Bool = false, chunkSize: Int = 256 * 1024,
+        progress: (@Sendable (Client.UploadProgress) -> Void)? = nil
+    ) -> HTTPBody {
         precondition(chunkSize > 0, "chunkSize must be greater than zero")
         return HTTPBody(
-            FileChunks(url: file.url, size: file.size, chunkSize: chunkSize, expected: verify ? file : nil),
+            FileChunks(
+                url: file.url, size: file.size, chunkSize: chunkSize, expected: verify ? file : nil,
+                progress: progress),
             length: .known(file.size),
             iterationBehavior: .multiple)
     }
@@ -98,9 +106,11 @@ struct FileChunks: AsyncSequence, Sendable {
     let chunkSize: Int
     /// If set, checked with ``UploadFile/checkUnchanged()`` once the whole file has been read.
     var expected: UploadFile?
+    /// If set, gets the bytes read so far, throttled by ``ProgressThrottle``. Each iterator counts from zero.
+    var progress: (@Sendable (Client.UploadProgress) -> Void)?
 
     func makeAsyncIterator() -> Iterator {
-        Iterator(url: url, size: size, chunkSize: chunkSize, expected: expected)
+        Iterator(url: url, size: size, chunkSize: chunkSize, expected: expected, progress: progress)
     }
 
     final class Iterator: AsyncIteratorProtocol {
@@ -108,16 +118,28 @@ struct FileChunks: AsyncSequence, Sendable {
         private let size: Int64
         private let chunkSize: Int
         private let expected: UploadFile?
+        private let progress: (@Sendable (Client.UploadProgress) -> Void)?
+        private var throttle: ProgressThrottle
         private var handle: FileHandle?
         private var remaining: Int64
         private var finished = false
 
-        init(url: URL, size: Int64, chunkSize: Int, expected: UploadFile?) {
+        init(
+            url: URL, size: Int64, chunkSize: Int, expected: UploadFile?,
+            progress: (@Sendable (Client.UploadProgress) -> Void)?
+        ) {
             self.url = url
             self.size = size
             self.chunkSize = chunkSize
             self.expected = expected
+            self.progress = progress
+            self.throttle = ProgressThrottle(total: size)
             self.remaining = size
+        }
+
+        private func report(_ count: Int) {
+            guard let progress, let sent = throttle.add(Int64(count)) else { return }
+            progress(Client.UploadProgress(bytesSent: sent, totalBytes: size))
         }
 
         deinit {
@@ -142,6 +164,7 @@ struct FileChunks: AsyncSequence, Sendable {
                 self.handle = nil
                 try handle.close()
                 try expected?.checkUnchanged()
+                report(0)  // an empty file gets its one call here
                 return nil
             }
 
@@ -150,6 +173,7 @@ struct FileChunks: AsyncSequence, Sendable {
                 throw changed()
             }
             remaining -= Int64(data.count)
+            report(data.count)
             return ArraySlice(data)
         }
 
@@ -160,5 +184,30 @@ struct FileChunks: AsyncSequence, Sendable {
             handle = nil
             return FileChangedDuringUploadError(path: url.path, expected: size)
         }
+    }
+}
+
+/// Decides when to report progress for one read of a file: at most once per 1% of it (and at least 256 KiB apart),
+/// plus once when the whole file has been read.
+struct ProgressThrottle: Sendable {
+    static let minimumStep: Int64 = 256 * 1024
+
+    let total: Int64
+    let step: Int64
+    private(set) var sent: Int64 = 0
+    /// `sent` at the last report, -1 before the first.
+    private var last: Int64 = -1
+
+    init(total: Int64) {
+        self.total = total
+        step = Swift.max(total / 100, Self.minimumStep)
+    }
+
+    /// Adds `count` bytes and returns the total to report, or nil if it's too soon.
+    mutating func add(_ count: Int64) -> Int64? {
+        sent += count
+        guard sent != last, sent == total || sent - Swift.max(last, 0) >= step else { return nil }
+        last = sent
+        return sent
     }
 }
