@@ -12,7 +12,8 @@ extension Client {
 
     /// How much of one file has been sent.
     public struct UploadProgress: Sendable, Hashable {
-        /// File bytes handed to the transport so far.
+        /// File bytes sent so far. See ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` for how
+        /// they are counted on each platform.
         public var bytesSent: Int64
         /// The file size.
         public var totalBytes: Int64
@@ -118,13 +119,24 @@ extension Client {
 
     /// Uploads a file from disk like ``uploadAsset(fileURL:isFavorite:sendChecksum:)``, and reports bytes sent.
     ///
-    /// `progress` is called as the file is read for sending: at most once per 1% of the file (and at least 256 KiB
-    /// apart), plus once when the whole file has been read. It counts the file bytes handed to the transport, not the
-    /// multipart framing, and the checksum read isn't reported. With the default `URLSessionTransport` on Apple
-    /// platforms the request is streamed, so this runs a little ahead of the network (by about the size of the OS send
-    /// buffers). On Linux and Android the transport collects the whole request before sending it, so there progress
-    /// reaches the end before the network transfer starts. If the transport reads the body again (to resend it),
-    /// progress starts again from zero. Calls don't overlap, and none come after this returns or throws.
+    /// `progress` is called at most once per 1% of the file (and at least 256 KiB apart), plus once at the end with
+    /// `bytesSent` equal to `totalBytes`. Values only go up. The checksum read isn't reported. Calls don't overlap,
+    /// and none come after this returns or throws. Keep the callback quick: it can run on URLSession's delegate queue,
+    /// where a slow callback holds up every request on the session. Where the numbers come from depends on the
+    /// platform:
+    ///
+    /// - On Apple platforms, with the default transport (or any `URLSessionTransport` whose session uses
+    ///   ``CredentialStrippingRedirectDelegate`` with a serial delegate queue, the default), progress follows the
+    ///   request bytes URLSession reports as sent. Those include a few hundred bytes of multipart framing, so the
+    ///   end call comes only once the server has accepted the upload. This needs the checksum (`sendChecksum`, on
+    ///   by default) to find the request; without one, or while another upload of the same file runs, it counts file
+    ///   reads as below.
+    /// - Otherwise progress counts the file bytes handed to the transport as the body is read, and the end call
+    ///   comes when the whole file has been read, even if the upload then fails. A transport that streams
+    ///   (`URLSessionTransport` on Apple, AsyncHTTPClient) reads a little ahead of the network, by about the size
+    ///   of its send buffers. `URLSessionTransport` on Linux and Android collects the whole request before sending
+    ///   it, so there progress reaches the file size before the network transfer starts. If the transport reads the
+    ///   body again (to resend it), progress pauses until it passes the last value.
     public func uploadAsset(
         fileURL: URL, isFavorite: Bool = false, sendChecksum: Bool = true,
         progress: @escaping @Sendable (UploadProgress) -> Void
@@ -155,34 +167,107 @@ extension Client {
         }
         // The transport can still read the body after the request has ended (on Apple a separate task writes it),
         // so progress is shut off before returning: no call comes after this one ends.
-        let gate = progress.map(ProgressGate.init)
-        defer { gate?.close() }
+        let gate = progress.map { ProgressGate(total: file.size, checksum: checksum, handler: $0) }
+        #if canImport(Darwin)
+            if let gate { WireProgressRegistry.shared.register(gate) }
+        #endif
+        defer {
+            #if canImport(Darwin)
+                if let gate { WireProgressRegistry.shared.unregister(gate) }
+            #endif
+            gate?.close()
+        }
         var report: (@Sendable (UploadProgress) -> Void)?
-        if let gate { report = { gate.report($0) } }
-        return try await uploadAsset(
+        if let gate { report = { gate.reportRead($0) } }
+        let result = try await uploadAsset(
             body: ImmichAPI.fileBody(for: file, verify: checksum != nil, progress: report),
             filename: file.url.lastPathComponent,
             createdAt: file.created,
             modifiedAt: file.modified,
             isFavorite: isFavorite,
             checksum: checksum)
+        gate?.finish()
+        return result
     }
 }
 
-/// Passes progress on until closed. Its lock also makes `close` wait for a call in progress.
-private final class ProgressGate: @unchecked Sendable {
+/// Passes one upload's progress on until closed. Its lock also makes `close` wait for a call in progress.
+///
+/// Progress comes from reading the file, unless the upload was linked to its URLSession task (Apple platforms, see
+/// ``WireProgressRegistry``) and that task reported bytes sent. From the first such report on, reads are ignored.
+/// Reported values only go up, and apart from the end they are at least a step (1% of the file, 256 KiB at least)
+/// apart.
+final class ProgressGate: @unchecked Sendable {
     private let lock = NSLock()
     private let handler: @Sendable (Client.UploadProgress) -> Void
+    let total: Int64
+    /// The checksum sent with the upload, used to find its URLSession task.
+    let checksum: String?
+    private let step: Int64
     private var closed = false
+    private var linked = false
+    private var wire = false
+    /// The last `bytesSent` passed on, -1 before the first.
+    private var last: Int64 = -1
 
-    init(_ handler: @escaping @Sendable (Client.UploadProgress) -> Void) {
+    init(total: Int64, checksum: String?, handler: @escaping @Sendable (Client.UploadProgress) -> Void) {
+        self.total = total
+        self.checksum = checksum
         self.handler = handler
+        step = Swift.max(total / 100, ProgressThrottle.minimumStep)
     }
 
-    func report(_ progress: Client.UploadProgress) {
+    /// True once wire progress took over. For tests.
+    var usesWire: Bool {
         lock.lock()
         defer { lock.unlock() }
-        if !closed { handler(progress) }
+        return wire
+    }
+
+    /// True once linked to a task. For tests.
+    var isLinked: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return linked
+    }
+
+    /// Progress from reading the file, already throttled per read. Dropped once wire progress took over.
+    func reportRead(_ progress: Client.UploadProgress) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, !wire, progress.bytesSent > last else { return }
+        last = progress.bytesSent
+        handler(progress)
+    }
+
+    /// Marks the upload as linked to its task, so ``reportWire(_:)`` counts. Reads still count until the first wire
+    /// report, in case the task never reports.
+    func link() {
+        lock.lock()
+        linked = true
+        lock.unlock()
+    }
+
+    /// Request body bytes the system has sent. That includes the multipart framing, so the value is held below the
+    /// file size: the end is reported by ``finish()`` once the server has answered.
+    func reportWire(_ bodyBytesSent: Int64) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, linked else { return }
+        wire = true
+        let sent = Swift.min(bodyBytesSent, total - 1)
+        guard sent > last, sent - Swift.max(last, 0) >= step else { return }
+        last = sent
+        handler(Client.UploadProgress(bytesSent: sent, totalBytes: total))
+    }
+
+    /// Reports the whole file, if that hasn't been reported yet. Called when the upload succeeded.
+    func finish() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed, last < total else { return }
+        last = total
+        handler(Client.UploadProgress(bytesSent: total, totalBytes: total))
     }
 
     func close() {

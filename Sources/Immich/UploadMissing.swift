@@ -101,11 +101,12 @@ extension Client {
     /// ``uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:)``, and reports bytes sent.
     ///
     /// `onProgress` is called as files are sent: for each upload at most once per 1% of the file (and at least
-    /// 256 KiB apart), plus once when the whole file has been read. Each update also has running totals for the whole
-    /// call. Bytes are counted as ``uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` does, so on Linux and
-    /// Android it tracks reading the file rather than the network. Calls don't overlap each other or `onResult`
-    /// calls, so keep both quick: a slow callback holds up the uploads. A file's progress calls all come before its
-    /// result, and none come after this returns. Pass `onResult: nil` if you only want progress.
+    /// 256 KiB apart), plus once at the end. Each update also has running totals for the whole call. Bytes are
+    /// counted as ``uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` does: on Apple platforms with the
+    /// default transport they follow the network, on Linux and Android they track reading the file. Calls don't
+    /// overlap each other or `onResult` calls, so keep both quick: a slow callback holds up the uploads, and on Apple
+    /// platforms other requests on the same URLSession too. A file's progress calls all come before its result, and
+    /// none come after this returns. Pass `onResult: nil` if you only want progress.
     public func uploadMissing(
         fileURLs: [URL],
         isFavorite: Bool = false,

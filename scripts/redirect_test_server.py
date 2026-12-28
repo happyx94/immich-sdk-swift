@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Two local HTTP servers for RedirectTests. Port A redirects, both echo request headers as JSON."""
+"""Two local HTTP servers for RedirectTests and the upload progress test. Port A redirects, both echo request headers
+as JSON, and POST /api/assets reads the body (chunked or not) and answers like Immich's upload endpoint."""
 import json
 import sys
 import threading
@@ -32,6 +33,50 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        if self.path != "/api/assets":
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        received = 0
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            while True:
+                line = self.rfile.readline()
+                if not line:
+                    return  # the client went away
+                size = int(line.split(b";")[0].strip(), 16)
+                if size == 0:
+                    while self.rfile.readline() not in (b"\r\n", b"\n", b""):
+                        pass
+                    break
+                left = size
+                while left:
+                    data = self.rfile.read(min(left, 65536))
+                    if not data:
+                        return
+                    left -= len(data)
+                received += size
+                if self.rfile.readline() != b"\r\n":
+                    return
+        else:
+            left = int(self.headers.get("Content-Length", "0"))
+            while left:
+                chunk = self.rfile.read(min(left, 65536))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                received += len(chunk)
+        # Padded past 512 bytes: URLSession on Apple holds a response back until it has that much body or the end.
+        reply = {"id": "00000000-0000-4000-8000-000000000001", "status": "created"}
+        body = json.dumps(reply).encode().ljust(600, b" ")
+        self.send_response(201)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Received-Bytes", str(received))
         self.end_headers()
         self.wfile.write(body)
 

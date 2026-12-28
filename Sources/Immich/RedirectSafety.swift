@@ -78,6 +78,10 @@ extension ImmichAPI {
 /// is never sent to another host. Only those headers are removed; credentials a custom middleware puts in other
 /// headers are not.
 ///
+/// On Apple platforms it also feeds upload progress from the bytes the system has sent (see
+/// ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:progress:)``). That needs a serial delegate queue, which is
+/// what `delegateQueue: nil` gives.
+///
 /// Use it when you build your own session for `URLSessionTransport`:
 ///
 /// ```swift
@@ -107,4 +111,26 @@ public final class CredentialStrippingRedirectDelegate: NSObject, URLSessionTask
         }
         completionHandler(next)
     }
+
+    #if canImport(Darwin)
+        // urlSession(_:didCreateTask:) needs macOS 13, iOS 16, tvOS 16 and watchOS 9, the package minimums. Lowering
+        // them means adding @available here.
+
+        /// Links a new upload task to a waiting `uploadAsset(fileURL:progress:)` call, so its progress can follow the
+        /// network.
+        public func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+            WireProgressRegistry.shared.taskCreated(task)
+        }
+
+        /// Passes bytes sent on to the linked upload's progress, if any.
+        public func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            didSendBodyData bytesSent: Int64,
+            totalBytesSent: Int64,
+            totalBytesExpectedToSend: Int64
+        ) {
+            WireProgressRegistry.shared.bytesSent(task, total: totalBytesSent)
+        }
+    #endif
 }

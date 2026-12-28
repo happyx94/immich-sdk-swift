@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.10
+
+Still generated from Immich v4.0.1.
+
+- On Apple platforms, upload progress now follows the bytes URLSession reports as sent, instead of the bytes read
+  from the file, which ran ahead of the network by the size of the send buffers. This works with the default
+  transport, or any `URLSessionTransport` whose session uses `CredentialStrippingRedirectDelegate` with a serial
+  delegate queue. The last call, with the whole file, comes once the server has accepted the upload. It needs the
+  checksum to find the request, so uploads with `sendChecksum: false`, or two uploads of the same file at once,
+  keep counting reads.
+- Linux and Android are unchanged: URLSession collects the request before sending it, so progress there still
+  tracks reading the file.
+- Progress values only go up now. If the transport reads the body a second time, progress waits until it passes the
+  last value instead of starting again from zero.
+- Progress callbacks can now run on URLSession's delegate queue on Apple platforms, so keep them quick.
+- The local test server takes uploads, and a new test sends a 6 MiB file through the default transport.
+
 ## 0.1.9
 
 Still generated from Immich v4.0.1.

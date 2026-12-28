@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.9 | v4.0.1 |
+| 0.1.0 to 0.1.10 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 
@@ -120,9 +120,12 @@ for result in results {
 Both report upload progress if you ask: `uploadAsset(fileURL:progress:)` gets the bytes sent for the file, and
 `uploadMissing(fileURLs:onResult:onProgress:)` also gets running totals for the whole call (`allBytesSent`, and
 `allBytesQueued`, which grows as each batch is checked). Calls come at most once per 1% of a file (and at least
-256 KiB apart) plus once at the end, and never overlap `onResult`. Progress counts the file bytes handed to the
-transport, so it follows the network where the request streams (Apple platforms, or AsyncHTTPClient on Linux). With
-URLSession on Linux and Android the whole request is collected first, so there it tracks reading the file.
+256 KiB apart) plus once at the end, and never overlap `onResult`. On Apple platforms with the default transport,
+progress follows the bytes URLSession reports as sent (it uses the checksum to find the request), and the end comes
+once the server has accepted the upload. Elsewhere it
+counts the file bytes handed to the transport as the body is read: close to the network where the request streams
+(AsyncHTTPClient), but with URLSession on Linux and Android the whole request is collected first, so there it tracks
+reading the file.
 
 ```swift
 let results = await client.uploadMissing(fileURLs: urls, onResult: nil) { p in
