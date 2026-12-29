@@ -125,6 +125,30 @@ final class IntegrationTests: XCTestCase {
             return XCTFail("second uploadMissing: \(rerun.map(\.outcome))")
         }
 
+        // uploadDirectory walks a folder: the copy of integration.jpg in a subfolder is skipped, the new photo is
+        // sent, and the hidden file and the text file are left out.
+        let tree = newDirectory.appendingPathComponent("tree", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: tree.appendingPathComponent("sub"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: file, to: tree.appendingPathComponent("sub/copy.jpg"))
+        try Self.testJPEG().write(to: tree.appendingPathComponent("dir-new.JPG"))
+        try Self.testJPEG().write(to: tree.appendingPathComponent(".hidden.jpg"))
+        try Data("x".utf8).write(to: tree.appendingPathComponent("notes.txt"))
+        let walked = try await client.uploadDirectory(at: tree, options: .init(recursive: true))
+        for result in walked {
+            if case .uploaded(let id) = result.outcome {
+                addTeardownBlock {
+                    _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: [id])))
+                }
+            }
+        }
+        XCTAssertEqual(walked.map(\.fileURL.lastPathComponent), ["dir-new.JPG", "copy.jpg"])
+        guard walked.count == 2, case .uploaded = walked[0].outcome,
+            case .alreadyOnServer(up.id, false) = walked[1].outcome
+        else {
+            return XCTFail("uploadDirectory: \(walked.map(\.outcome))")
+        }
+
         let info = try await client.getAssetInfo(path: .init(id: up.id)).ok.body.json
         XCTAssertEqual(info.originalFileName, "integration.jpg")
         XCTAssertEqual(info._type, .image)

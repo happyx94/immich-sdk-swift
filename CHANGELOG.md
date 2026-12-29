@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.18
+
+Still generated from Immich v4.0.1.
+
+- `uploadDirectory(at:options:)` uploads the files in a folder that the server doesn't have yet, on top of
+  `uploadMissing`. `ImmichAPI.findFiles(in:options:)` returns the same list without uploading.
+- `ImmichAPI.WalkOptions` picks the files: `recursive`, `include` and `exclude` glob patterns (`*`, `?`, `[a-z]`,
+  `[!a]`, and `**` for any number of folders), `includeHidden`, and `extensions` or `anyExtension`. By default it
+  takes the image and video types Immich accepts (`ImmichAPI.defaultMediaExtensions`), directly in the folder,
+  without hidden files. An excluded folder is not entered, symlinks are skipped, and results are sorted by relative
+  path.
+- Same rules as `UploadDir` in the Go SDK.
+
 ## 0.1.17
 
 Still generated from Immich v4.0.1.

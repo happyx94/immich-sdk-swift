@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.17"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.18"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -115,6 +115,16 @@ for result in results {
         print(result.fileURL.lastPathComponent, error)
     }
 }
+```
+
+`uploadDirectory(at:options:)` does the same for a folder. By default it picks the image and video types Immich
+accepts, directly in the folder, and skips hidden files. `include` and `exclude` take glob patterns (`*.jpg`,
+`2024/**`, `IMG_*.jpg`); a pattern without a `/` matches names at any depth, and an excluded folder is not entered.
+Symlinks are skipped. `ImmichAPI.findFiles(in:options:)` returns the list without uploading.
+
+```swift
+let results = try await client.uploadDirectory(
+    at: photos, options: .init(recursive: true, exclude: ["@eaDir", "**/thumbs/**"]))
 ```
 
 Both report upload progress if you ask: `uploadAsset(fileURL:progress:)` gets the bytes sent for the file, and
