@@ -138,11 +138,13 @@ final class FindFilesTests: XCTestCase {
     func testUnicodeNames() throws {
         // A combining mark (U+0301) right after "/" or a leading "." must not change where names split or what
         // counts as hidden. Order is by UTF-8 bytes, and only A-Z are folded in extensions.
-        try makeTree(["a/\u{301}b.jpg", ".\u{301}x.jpg", "\u{e9}.jpg", "z.jpg", "Z.jpg", "f.I", "f.\u{130}"])
+        // Names are picked to list the same on case-insensitive and normalizing file systems (macOS): no two differ
+        // only by case, and U+00F8 has no decomposed form.
+        try makeTree(["a/\u{301}b.jpg", ".\u{301}x.jpg", "\u{f8}.jpg", "z.jpg", "Y.jpg", "f.I", "f.\u{130}"])
         let all = try ImmichAPI.findFiles(in: root, options: .init(recursive: true))
         XCTAssertEqual(
             rel(all).map { Array($0.unicodeScalars) },
-            ["Z.jpg", "a/\u{301}b.jpg", "z.jpg", "\u{e9}.jpg"].map { Array($0.unicodeScalars) })
+            ["Y.jpg", "a/\u{301}b.jpg", "z.jpg", "\u{f8}.jpg"].map { Array($0.unicodeScalars) })
         let underA = try ImmichAPI.findFiles(in: root, options: .init(recursive: true, include: ["a/*"]))
         XCTAssertEqual(rel(underA).map { Array($0.unicodeScalars) }, [Array("a/\u{301}b.jpg".unicodeScalars)])
         let i = try ImmichAPI.findFiles(in: root, options: .init(extensions: ["i"]))
