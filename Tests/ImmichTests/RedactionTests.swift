@@ -190,6 +190,39 @@ final class RedactionTests: XCTestCase {
         }
     }
 
+    /// The package's own JSON helpers clean decode errors themselves, so callers don't need the public helper for
+    /// them. The download helpers take any content type, so they have no decode step to fail.
+    func testConvenienceDecodeErrorsAreRedacted() async throws {
+        let client = Client(serverURL: serverURL, apiKey: "api-key", transport: HTMLTransport())
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("redact-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("up.jpg")
+        try Data([1, 2, 3]).write(to: file)
+        var smart = Components.Schemas.SmartSearchDto()
+        smart.query = "beach"
+
+        let calls: [(String, @Sendable () async throws -> Void)] = [
+            ("searchAssetPages", { _ = try await client.searchAssetPages().all() }),
+            ("searchSmartPages", { [smart] in _ = try await client.searchSmartPages(smart).all() }),
+            ("uploadAsset(data:)", { _ = try await client.uploadAsset(data: Data([1]), filename: "a.jpg", createdAt: Date()) }),
+            ("uploadAsset(fileURL:)", { _ = try await client.uploadAsset(fileURL: file) }),
+            ("uploadMissing", {
+                let results = await client.uploadMissing(fileURLs: [file])
+                if case .failed(let error) = results.first?.outcome { throw error }
+            }),
+        ]
+        for (name, call) in calls {
+            do {
+                try await call()
+                XCTFail("\(name): expected an error")
+            } catch {
+                assertClean(error)
+                if !(error is ClientError) { XCTFail("\(name): expected a ClientError, got \(type(of: error))") }
+            }
+        }
+    }
+
     func testDownloadInputsKeepTheirType() async throws {
         let client = Client(serverURL: serverURL, transport: FailingTransport())
         do {

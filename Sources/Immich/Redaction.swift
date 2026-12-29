@@ -214,9 +214,10 @@ extension ImmichAPI {
     /// Returns `error` with shared-link keys and slugs and a server URL password replaced by `REDACTED`, for logging.
     ///
     /// Clients made with this package's initializers already do this for transport errors, for a connection dropped
-    /// while reading a body, and for every error from the download helpers. A generated call that fails after the
-    /// response arrived, for example on a body it can't decode, throws an error the client never sees, so pass it
-    /// through here before logging it. Errors other than `ClientError` and `URLError` come back unchanged.
+    /// while reading a body, and for every error from this package's own helpers (downloads, uploads,
+    /// `uploadMissing`, the search pages). A generated call made directly that fails after the response arrived, for
+    /// example on a body it can't decode, throws an error the client never sees, so pass it through here before
+    /// logging it. Errors other than `ClientError` and `URLError` come back unchanged.
     public static func redactingSecrets(_ error: any Error) -> any Error {
         SecretRedaction.redact(error)
     }

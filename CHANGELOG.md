@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.17
+
+Still generated from Immich v4.0.1.
+
+- The upload helpers (`uploadAsset`, `uploadMissing`) and the search pages now redact their own decode errors too.
+  When the server answered with something they couldn't decode, such as a login page from a proxy, the error still
+  had the server URL's password in it. Only generated calls made directly still need
+  `ImmichAPI.redactingSecrets(_:)`.
+
 ## 0.1.16
 
 Still generated from Immich v4.0.1.

@@ -19,9 +19,11 @@ extension Client {
         return AssetSearchPages(operation: "searchAssets", cursorShaped: cursorShaped) { token in
             var query = query
             token?.apply(to: &query)
-            switch try await self.searchAssets(body: .json(query)) {
-            case .ok(let ok): return try ok.body.json.assets
-            case .undocumented(let status, _): throw ImmichError.unexpectedStatus(status, operation: "searchAssets")
+            return try await SecretRedaction.redacting {
+                switch try await self.searchAssets(body: .json(query)) {
+                case .ok(let ok): return try ok.body.json.assets
+                case .undocumented(let status, _): throw ImmichError.unexpectedStatus(status, operation: "searchAssets")
+                }
             }
         }
     }
@@ -39,9 +41,11 @@ extension Client {
         return AssetSearchPages(operation: "searchSmart", cursorShaped: cursorShaped) { token in
             var query = query
             token?.apply(to: &query)
-            switch try await self.searchSmart(body: .json(query)) {
-            case .ok(let ok): return try ok.body.json.assets
-            case .undocumented(let status, _): throw ImmichError.unexpectedStatus(status, operation: "searchSmart")
+            return try await SecretRedaction.redacting {
+                switch try await self.searchSmart(body: .json(query)) {
+                case .ok(let ok): return try ok.body.json.assets
+                case .undocumented(let status, _): throw ImmichError.unexpectedStatus(status, operation: "searchSmart")
+                }
             }
         }
     }

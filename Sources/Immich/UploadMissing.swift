@@ -239,13 +239,16 @@ extension Client {
         // Check. The checksum doubles as the item ID, since it's unique within the request.
         let answers: [String: Components.Schemas.AssetBulkUploadCheckResult]
         do {
-            let output = try await checkBulkUpload(
-                body: .json(.init(assets: order.map { .init(checksum: $0, id: $0) })))
-            switch output {
-            case .ok(let ok):
-                answers = Dictionary(try ok.body.json.results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            case .undocumented(let status, _):
-                throw ImmichError.unexpectedStatus(status, operation: "checkBulkUpload")
+            answers = try await SecretRedaction.redacting {
+                let output = try await self.checkBulkUpload(
+                    body: .json(.init(assets: order.map { .init(checksum: $0, id: $0) })))
+                switch output {
+                case .ok(let ok):
+                    return Dictionary(
+                        try ok.body.json.results.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                case .undocumented(let status, _):
+                    throw ImmichError.unexpectedStatus(status, operation: "checkBulkUpload")
+                }
             }
         } catch {
             if Task.isCancelled { return }

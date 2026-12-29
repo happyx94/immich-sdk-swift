@@ -79,18 +79,21 @@ extension Client {
             parts.append(.isFavorite(.init(payload: .init(body: HTTPBody("true")))))
         }
 
-        let output = try await uploadAsset(
-            headers: .init(xImmichChecksum: checksum),
-            body: .multipartForm(.init(parts)))
-        switch output {
-        case .created(let created):
-            let body = try created.body.json
-            return UploadResult(id: body.id, isDuplicate: body.status == .duplicate)
-        case .ok(let ok):
-            let body = try ok.body.json
-            return UploadResult(id: body.id, isDuplicate: body.status == .duplicate)
-        case .undocumented(let status, _):
-            throw ImmichError.unexpectedStatus(status, operation: "uploadAsset")
+        // A response the runtime can't decode fails after the middlewares, so redact here too.
+        return try await SecretRedaction.redacting {
+            let output = try await self.uploadAsset(
+                headers: .init(xImmichChecksum: checksum),
+                body: .multipartForm(.init(parts)))
+            switch output {
+            case .created(let created):
+                let body = try created.body.json
+                return UploadResult(id: body.id, isDuplicate: body.status == .duplicate)
+            case .ok(let ok):
+                let body = try ok.body.json
+                return UploadResult(id: body.id, isDuplicate: body.status == .duplicate)
+            case .undocumented(let status, _):
+                throw ImmichError.unexpectedStatus(status, operation: "uploadAsset")
+            }
         }
     }
 
