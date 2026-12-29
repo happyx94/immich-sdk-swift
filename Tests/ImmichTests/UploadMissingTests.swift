@@ -492,4 +492,80 @@ final class UploadMissingTests: XCTestCase {
         let results = await client(LibraryTransport()).uploadMissing(fileURLs: [])
         XCTAssertTrue(results.isEmpty)
     }
+
+    func testDryRunChecksButSendsNothing() async throws {
+        let transport = LibraryTransport()
+        let known = sha1("already there"), trash = sha1("in the trash"), bad = sha1("bad format")
+        await transport.set {
+            $0.known = [known: Self.existing, trash: Self.inTrash]
+            $0.trashed = [trash]
+            $0.overrides[bad] = #"{"id":"$ID","action":"reject","reason":"unsupported-format"}"#
+        }
+        let urls = [
+            try file("a.jpg", "already there"),
+            try file("b.jpg", "new file b"),
+            directory.appendingPathComponent("missing.jpg"),
+            try file("c.jpg", "new file b"),
+            try file("d.jpg", "in the trash"),
+            try file("e.jpg", "bad format"),
+        ]
+        let log = ResultLog()
+        let results = await client(transport).dryRunUploadMissing(fileURLs: urls, onResult: { log.add($0.fileURL) })
+
+        XCTAssertEqual(results.map(\.fileURL), urls)
+        XCTAssertEqual(Set(log.all), Set(urls))
+        XCTAssertEqual(log.all.count, urls.count)
+        guard case .alreadyOnServer(Self.existing, false) = results[0].outcome else {
+            return XCTFail("a: \(results[0].outcome)")
+        }
+        guard case .wouldUpload = results[1].outcome else { return XCTFail("b: \(results[1].outcome)") }
+        XCTAssertEqual(results[1].checksum, sha1("new file b"))
+        guard case .failed = results[2].outcome else { return XCTFail("missing: \(results[2].outcome)") }
+        XCTAssertNil(results[2].checksum)
+        // Identical files in one batch both read wouldUpload, although a real run sends one.
+        guard case .wouldUpload = results[3].outcome else { return XCTFail("c: \(results[3].outcome)") }
+        guard case .alreadyOnServer(Self.inTrash, true) = results[4].outcome else {
+            return XCTFail("d: \(results[4].outcome)")
+        }
+        guard case .failed(let rejected) = results[5].outcome, let rejection = rejected as? UploadRejectedError,
+            rejection.reason == "unsupported-format"
+        else {
+            return XCTFail("e: \(results[5].outcome)")
+        }
+
+        let uploads = await transport.uploads
+        XCTAssertTrue(uploads.isEmpty, "a dry run must not upload")
+        let checks = await transport.checks
+        XCTAssertEqual(checks.count, 1)
+
+        // A real run afterwards still sends the new file once.
+        let real = await client(transport).uploadMissing(fileURLs: urls)
+        guard case .uploaded = real[1].outcome else { return XCTFail("real b: \(real[1].outcome)") }
+        let sent = await transport.uploads.count
+        XCTAssertEqual(sent, 1)
+    }
+
+    func testDryRunAcrossBatchesAndCheckFailure() async throws {
+        let transport = LibraryTransport()
+        let urls = try (0..<5).map { try file("\($0).jpg", "content \($0)") }
+        let results = await client(transport).dryRunUploadMissing(fileURLs: urls, batchSize: 2)
+        let checks = await transport.checks
+        XCTAssertEqual(checks.map(\.count), [2, 2, 1])
+        for result in results {
+            guard case .wouldUpload = result.outcome else { return XCTFail("\(result.fileURL): \(result.outcome)") }
+        }
+        let uploads = await transport.uploads
+        XCTAssertTrue(uploads.isEmpty)
+
+        await transport.set { $0.checkStatus = 500 }
+        let failed = await client(transport).dryRunUploadMissing(fileURLs: urls)
+        for result in failed {
+            guard case .failed = result.outcome else { return XCTFail("\(result.fileURL): \(result.outcome)") }
+        }
+    }
+
+    func testDryRunEmptyInput() async {
+        let results = await client(LibraryTransport()).dryRunUploadMissing(fileURLs: [])
+        XCTAssertTrue(results.isEmpty)
+    }
 }

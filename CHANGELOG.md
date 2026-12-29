@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.19
+
+Still generated from Immich v4.0.1.
+
+- `dryRunUploadMissing(fileURLs:batchSize:onResult:)` and `dryRunUploadDirectory(at:options:batchSize:onResult:)`
+  hash the files and run the same `checkBulkUpload` batches as `uploadMissing` and `uploadDirectory`, but upload
+  nothing. Results are `UploadDryRunResult`: `.wouldUpload`, `.alreadyOnServer(id:isTrashed:)` or `.failed(error)`.
+- A new result type rather than a new case on `UploadMissingResult.Outcome`, so exhaustive switches in existing code
+  still compile.
+- Matches `DryRun` in the Go SDK (v0.1.11).
+
 ## 0.1.18
 
 Still generated from Immich v4.0.1.

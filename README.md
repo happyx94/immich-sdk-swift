@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.18"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.19"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -125,6 +125,18 @@ Symlinks are skipped. `ImmichAPI.findFiles(in:options:)` returns the list withou
 ```swift
 let results = try await client.uploadDirectory(
     at: photos, options: .init(recursive: true, exclude: ["@eaDir", "**/thumbs/**"]))
+```
+
+To see what would happen first, `dryRunUploadMissing(fileURLs:)` and `dryRunUploadDirectory(at:options:)` hash and
+check the same files but send nothing. Each file comes back as `.wouldUpload`, `.alreadyOnServer(id:isTrashed:)` or
+`.failed(error)`. Identical files all read `.wouldUpload`, although a real run sends one of them. These are
+separate methods with their own result type so that existing `switch` statements over `UploadMissingResult` keep
+compiling.
+
+```swift
+let preview = try await client.dryRunUploadDirectory(at: photos, options: .init(recursive: true))
+let toSend = preview.filter { if case .wouldUpload = $0.outcome { true } else { false } }
+print("\(toSend.count) of \(preview.count) files would be uploaded")
 ```
 
 Both report upload progress if you ask: `uploadAsset(fileURL:progress:)` gets the bytes sent for the file, and

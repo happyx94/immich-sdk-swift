@@ -76,6 +76,9 @@ Pass `sendChecksum: false` to skip the extra read. To avoid sending files the se
 ``Client/UploadMissingResult`` per file. Both have overloads that also report bytes sent:
 ``Client/uploadAsset(fileURL:isFavorite:sendChecksum:progress:)`` and
 ``Client/uploadMissing(fileURLs:isFavorite:batchSize:maxConcurrentUploads:onResult:onProgress:)``.
+To check what would be sent without sending anything, use
+``Client/dryRunUploadMissing(fileURLs:batchSize:onResult:)`` or
+``Client/dryRunUploadDirectory(at:options:batchSize:onResult:)``.
 
 ``Client/downloadAsset(id:to:edited:)`` writes the original to a temporary file next to the destination and moves it
 into place once it's complete. If the download fails, the destination is left as it was. On Apple platforms it streams;

@@ -29,6 +29,7 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 - ``ImmichClient``
 - ``ImmichAPI``
 - ``Client/UploadMissingResult``
+- ``Client/UploadDryRunResult``
 - ``ImmichAPI/WalkOptions``
 - ``Client/DownloadOptions``
 - ``Client/AssetMedia``

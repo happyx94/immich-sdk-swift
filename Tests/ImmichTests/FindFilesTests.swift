@@ -213,6 +213,21 @@ final class FindFilesTests: XCTestCase {
         let client = Client(
             serverURL: URL(string: "https://photos.example.com")!, apiKey: "test-key", transport: transport)
 
+        // A dry run first: same files, same checks, nothing sent.
+        let preview = try await client.dryRunUploadDirectory(at: root, options: .init(recursive: true))
+        XCTAssertEqual(rel(preview.map(\.fileURL)), ["sub/y.jpg", "x.jpg"])
+        guard case .wouldUpload = preview[0].outcome,
+            case .alreadyOnServer("00000000-0000-4000-8000-0000000000aa", false) = preview[1].outcome
+        else {
+            return XCTFail("dry run outcomes: \(preview.map(\.outcome))")
+        }
+        let previewUploads = await transport.uploads.count
+        XCTAssertEqual(previewUploads, 0)
+        do {
+            _ = try await client.dryRunUploadDirectory(at: root, options: .init(include: ["["]))
+            XCTFail("no error for a bad pattern in a dry run")
+        } catch is ImmichAPI.PatternError {}
+
         let results = try await client.uploadDirectory(at: root, options: .init(recursive: true))
         XCTAssertEqual(rel(results.map(\.fileURL)), ["sub/y.jpg", "x.jpg"])
         guard case .uploaded = results[0].outcome,

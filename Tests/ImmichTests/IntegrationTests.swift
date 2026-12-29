@@ -134,6 +134,14 @@ final class IntegrationTests: XCTestCase {
         try Self.testJPEG().write(to: tree.appendingPathComponent("dir-new.JPG"))
         try Self.testJPEG().write(to: tree.appendingPathComponent(".hidden.jpg"))
         try Data("x".utf8).write(to: tree.appendingPathComponent("notes.txt"))
+        // A dry run of the same folder sends nothing: the new photo reads wouldUpload, the copy is found.
+        let preview = try await client.dryRunUploadDirectory(at: tree, options: .init(recursive: true))
+        XCTAssertEqual(preview.map(\.fileURL.lastPathComponent), ["dir-new.JPG", "copy.jpg"])
+        guard preview.count == 2, case .wouldUpload = preview[0].outcome,
+            case .alreadyOnServer(up.id, false) = preview[1].outcome
+        else {
+            return XCTFail("dryRunUploadDirectory: \(preview.map(\.outcome))")
+        }
         let walked = try await client.uploadDirectory(at: tree, options: .init(recursive: true))
         for result in walked {
             if case .uploaded(let id) = result.outcome {

@@ -129,6 +129,7 @@ extension Client {
         maxConcurrentUploads: Int,
         onResult: (@Sendable (UploadMissingResult) -> Void)?,
         onProgress: (@Sendable (UploadMissingProgress) -> Void)? = nil,
+        dryRun: Bool = false,
         hash: @escaping @Sendable (UploadFile) async throws -> String
     ) async -> [UploadMissingResult] {
         precondition(batchSize > 0, "batchSize must be greater than zero")
@@ -156,14 +157,15 @@ extension Client {
                 guard position + 1 < ranges.count else {
                     await uploadMissingBatch(
                         hashed, fileURLs: fileURLs, isFavorite: isFavorite,
-                        maxConcurrentUploads: maxConcurrentUploads, tracker: tracker, onResult: { record($0, $1) })
+                        maxConcurrentUploads: maxConcurrentUploads, tracker: tracker, dryRun: dryRun,
+                        onResult: { record($0, $1) })
                     break
                 }
                 // Hash the next batch while this one is checked and uploaded. Cancelling the task cancels both.
                 async let next = Self.hashBatch(fileURLs, range: ranges[position + 1], hash: hash)
                 await uploadMissingBatch(
                     hashed, fileURLs: fileURLs, isFavorite: isFavorite, maxConcurrentUploads: maxConcurrentUploads,
-                    tracker: tracker, onResult: { record($0, $1) })
+                    tracker: tracker, dryRun: dryRun, onResult: { record($0, $1) })
                 hashed = await next
             }
         }
@@ -227,6 +229,7 @@ extension Client {
         isFavorite: Bool,
         maxConcurrentUploads: Int,
         tracker: UploadProgressTracker?,
+        dryRun: Bool,
         onResult: (Int, UploadMissingResult) -> Void
     ) async {
         if batch.cancelled || Task.isCancelled { return }
@@ -285,6 +288,20 @@ extension Client {
                         UploadRejectedError(path: hashed.file.url.path, reason: reason?.rawValue ?? "rejected"))
                 }
             }
+        }
+
+        if dryRun {
+            // Every copy reads as a would-be upload, although a real run sends one per checksum.
+            for group in toUpload {
+                for hashed in group {
+                    onResult(
+                        hashed.index,
+                        UploadMissingResult(
+                            fileURL: fileURLs[hashed.index], checksum: hashed.checksum,
+                            outcome: .failed(WouldUploadMarker())))
+                }
+            }
+            return
         }
 
         // One upload per group, so each group's size counts once.
