@@ -9,6 +9,8 @@ streaming tests use:
        connection.
   POST /s/api/assets                 reads the body (chunked or not), pausing 3 s after the first 1 MiB, and answers
        like Immich's upload endpoint with X-Received-Bytes.
+  POST /s/api/sync/stream            needs "Authorization: Bearer t"; sends three JSON lines, pausing 2 s after the
+       first.
 """
 import json
 import socket
@@ -101,6 +103,8 @@ class Handler(BaseHTTPRequestHandler):
             echoed["x-method"] = "POST"
             echoed["x-received-bytes"] = str(received)
             return self.reply(200, json.dumps(echoed).encode(), [("Content-Type", "application/json")])
+        if path == "/s/api/sync/stream":
+            return self.sync_stream()
         if path != "/s/api/assets":
             self.drain()
             return self.reply(404)
@@ -110,6 +114,28 @@ class Handler(BaseHTTPRequestHandler):
         reply = {"id": "00000000-0000-4000-8000-000000000001", "status": "created"}
         self.reply(201, json.dumps(reply).encode(), [("Content-Type", "application/json"),
                                                      ("X-Received-Bytes", str(received))])
+
+    def sync_stream(self):
+        if self.drain() is None:
+            return
+        if self.headers.get("Authorization") != "Bearer t":
+            return self.reply(401)
+        lines = [
+            {"type": "AuthUserV1", "data": {}, "ack": "AuthUserV1|1"},
+            {"type": "AssetV2", "data": {}, "ack": "AssetV2|2"},
+            {"type": "SyncCompleteV1", "data": {}, "ack": "SyncCompleteV1|3"},
+        ]
+        chunks = [(json.dumps(line) + "\n").encode() for line in lines]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/jsonlines+json")
+        self.send_header("Content-Length", str(sum(len(c) for c in chunks)))
+        self.end_headers()
+        self.wfile.write(chunks[0])
+        self.wfile.flush()
+        time.sleep(2)
+        for chunk in chunks[1:]:
+            self.wfile.write(chunk)
+        self.wfile.flush()
 
     def drain(self, pause_after=None, pause=0):
         """Reads the request body and returns its size, or None if the client went away."""

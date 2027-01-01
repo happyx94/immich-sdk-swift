@@ -12,7 +12,7 @@ let package = Package(
     ],
     dependencies: [
         // In your own Package.swift use the URL instead:
-        // .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.15"),
+        // .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.20"),
         .package(name: "immich-sdk-swift", path: "../.."),
         .package(url: "https://github.com/swift-server/async-http-client", from: "1.33.1"),
         .package(url: "https://github.com/apple/swift-openapi-runtime", from: "1.11.0"),

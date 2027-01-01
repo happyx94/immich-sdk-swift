@@ -108,6 +108,24 @@ final class StreamingTests: XCTestCase {
         XCTAssertGreaterThan(gap.seconds, 2, "progress didn't stall in the first half while the server wasn't reading")
     }
 
+    // MARK: Sync
+
+    func testSyncEventsArriveWhileTheStreamIsOpen() async throws {
+        let client = Client(
+            serverURL: try serverURL().appendingPathComponent("s"), accessToken: "t",
+            transport: ImmichAsyncHTTPClientTransport())
+        let log = TimedLog<String>()
+        for try await event in client.syncStream([.authUsersV1, .assetsV2]) {
+            log.record(event.typeName)
+        }
+        let calls = log.all
+        XCTAssertEqual(calls.map(\.value), ["AuthUserV1", "AssetV2", "SyncCompleteV1"])
+        // The server pauses 2 s after the first line. A transport that streams hands that event over before the
+        // pause; one that buffers hands everything over at the end.
+        guard calls.count == 3 else { return }
+        XCTAssertGreaterThan(calls[1].time - calls[0].time, 1.5, "the first event didn't arrive before the pause")
+    }
+
     // MARK: Redirects
 
     private func echo(path: String, method: HTTPRequest.Method = .get, body: HTTPBody? = nil) async throws
