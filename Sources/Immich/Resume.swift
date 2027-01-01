@@ -427,18 +427,22 @@ struct ContentRange: Equatable {
 }
 
 /// Headers to add to one download request, and the response headers seen for it. Passed to
-/// ``RangeHeadersMiddleware`` through a task-local value, so other requests are left alone.
+/// ``RangeHeadersMiddleware`` through a task-local value, so other requests are left alone. With `keepsBody` it also
+/// keeps the response body, for operations whose generated code drops it (the sync stream).
 final class RangeExchange: @unchecked Sendable {
     @TaskLocal static var current: RangeExchange?
 
     let operationID: String
     let fields: HTTPFields
+    let keepsBody: Bool
     private let lock = NSLock()
     private var response: HTTPFields?
+    private var body: HTTPBody?
 
-    init(operationID: String, fields: HTTPFields) {
+    init(operationID: String, fields: HTTPFields, keepsBody: Bool = false) {
         self.operationID = operationID
         self.fields = fields
+        self.keepsBody = keepsBody
     }
 
     var responseFields: HTTPFields? {
@@ -447,9 +451,16 @@ final class RangeExchange: @unchecked Sendable {
         return response
     }
 
-    func record(_ fields: HTTPFields) {
+    var responseBody: HTTPBody? {
+        lock.lock()
+        defer { lock.unlock() }
+        return body
+    }
+
+    func record(_ fields: HTTPFields, body: HTTPBody? = nil) {
         lock.lock()
         response = fields
+        if keepsBody { self.body = body }
         lock.unlock()
     }
 }
@@ -470,7 +481,7 @@ struct RangeHeadersMiddleware: ClientMiddleware {
         var request = request
         for field in exchange.fields { request.headerFields[field.name] = field.value }
         let (response, responseBody) = try await next(request, body, baseURL)
-        exchange.record(response.headerFields)
+        exchange.record(response.headerFields, body: responseBody)
         return (response, responseBody)
     }
 }

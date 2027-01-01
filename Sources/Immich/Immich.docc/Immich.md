@@ -6,8 +6,8 @@ A typed Swift client for the whole Immich API.
 
 Immich is generated from Immich's OpenAPI spec with swift-openapi-generator and regenerated when Immich releases.
 Every endpoint is an async method on ``Client``, and every response is an enum of the documented outcomes. A small
-hand-written layer adds API key and token auth, Immich's millisecond dates, uploads, downloads to disk, search paging
-and redirect safety. It runs on Apple platforms and Linux, and builds for Android.
+hand-written layer adds API key and token auth, Immich's millisecond dates, uploads, downloads to disk, search paging,
+the sync stream and redirect safety. It runs on Apple platforms and Linux, and builds for Android.
 
 ```swift
 import Immich
@@ -38,6 +38,13 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 
 - ``AssetSearchPages``
 
+### Sync
+
+- ``SyncStream``
+- ``SyncEvent``
+- ``SyncAcks``
+- ``Client/SyncStreamOptions``
+
 ### Generated API
 
 - ``APIProtocol``
@@ -56,6 +63,7 @@ Unofficial. Not affiliated with or endorsed by the Immich project or FUTO.
 
 - ``ImmichError``
 - ``ImmichPagingError``
+- ``ImmichSyncError``
 - ``IncompleteDownloadError``
 - ``NotModifiedError``
 - ``FileChangedDuringUploadError``

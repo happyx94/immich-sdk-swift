@@ -216,6 +216,7 @@ final class IntegrationTests: XCTestCase {
             try await checkOpen(
                 client, anonymous: anonymous, photoID: up.id, otherID: ids[1], videoID: videoUp.id, photo: data,
                 video: video, url: url)
+            try await checkSync(client, session: session, photoID: up.id, videoID: videoUp.id)
         } catch {
             _ = try? await client.deleteAssets(body: .json(.init(force: true, ids: ids)))
             throw error
@@ -388,6 +389,67 @@ final class IntegrationTests: XCTestCase {
         _ = try? await client.removeSharedLink(path: .init(id: keyLink.id))
         _ = try? await client.removeSharedLink(path: .init(id: slugLink.id))
         if let failure { throw failure }
+    }
+
+    func checkSync(_ client: Client, session: Client, photoID: String, videoID: String) async throws {
+        let types: [Components.Schemas.SyncRequestType] = [.authUsersV1, .assetsV2]
+
+        // The sync endpoints need the session; an API key gets a 403.
+        do {
+            for try await _ in client.syncStream(types) {}
+            XCTFail("sync stream with an API key succeeded")
+        } catch ImmichError.unexpectedStatus(let status, _) {
+            XCTAssertEqual(status, 403)
+        }
+
+        func read(
+            _ options: Client.SyncStreamOptions = .init()
+        ) async throws -> (events: [SyncEvent], assets: [String: Components.Schemas.SyncAssetV2]) {
+            var events: [SyncEvent] = []
+            var assets: [String: Components.Schemas.SyncAssetV2] = [:]
+            for try await event in session.syncStream(types, options: options) {
+                events.append(event)
+                if event.type == .assetV2 {
+                    let asset = try event.decode(Components.Schemas.SyncAssetV2.self)
+                    assets[asset.id] = asset
+                }
+            }
+            return (events, assets)
+        }
+
+        // A new session gets everything, in the server's order, decoded into the generated types.
+        let first = try await read()
+        XCTAssertEqual(first.events.first?.type, .authUserV1)
+        XCTAssertEqual(first.events.last?.type, .syncCompleteV1)
+        let photo = try XCTUnwrap(first.assets[photoID], "photo not in the sync stream")
+        XCTAssertEqual(photo.originalFileName, "integration.jpg")
+        XCTAssertEqual(photo._type, .image)
+        XCTAssertEqual(first.assets[videoID]?._type, .video)
+
+        // The server keeps the acks as checkpoints.
+        var acks = SyncAcks()
+        for event in first.events { acks.add(event.ack) }
+        let assetAck = try XCTUnwrap(first.events.last(where: { $0.type == .assetV2 })?.ack)
+        try await session.ackSync(&acks)
+        XCTAssertTrue(acks.isEmpty)
+        let checkpoints = try await session.getSyncAck().ok.body.json
+        XCTAssertEqual(checkpoints.first(where: { $0._type == .assetV2 })?.ack, assetAck)
+
+        // After the ack, only assets changed since the checkpoint come again. Update IDs are UUIDv7, so they sort by
+        // time.
+        let second = try await read()
+        XCTAssertEqual(second.events.last?.type, .syncCompleteV1)
+        let checkpoint = try XCTUnwrap(assetAck.split(separator: "|").dropFirst().first)
+        for event in second.events where event.type == .assetV2 {
+            let updateID = try XCTUnwrap(event.ack.split(separator: "|").dropFirst().first)
+            XCTAssertGreaterThan(updateID, checkpoint, "asset sent again from before the checkpoint")
+        }
+
+        // Reset starts over from the beginning.
+        let reset = try await read(.init(reset: true))
+        XCTAssertEqual(reset.events.last?.type, .syncCompleteV1)
+        XCTAssertNotNil(reset.assets[photoID], "photo missing after reset")
+        XCTAssertNotNil(reset.assets[videoID], "video missing after reset")
     }
 
     func checkThumbnailsAndPaging(_ client: Client, ids: [String]) async throws {

@@ -217,6 +217,38 @@ metadata search and v4 for smart search. On v3.2 to v3.x, smart search with `fil
 no next token, so you get at most `size` results; use the flat fields there. Requests go out as you iterate, so
 stopping the loop stops paging. `.all()` collects every page into one array.
 
+`syncStream(_:options:)` reads the sync stream Immich's mobile app uses (`POST /sync/stream`, JSON lines) as an async
+sequence of `SyncEvent` values: the type, the ack and the line itself. `decode(_:)` turns the data into the matching
+generated type, such as `Components.Schemas.SyncAssetV2` for `AssetV2`. A full stream ends with `SyncCompleteV1`; a
+body that ends without it throws `ImmichSyncError` with code `.incomplete` after the events that did arrive, so you
+know to open it again. On `SyncResetV1`, clear what you stored, ack it and start over. Add the ack of every event,
+including `SyncAckV1` lines, to a `SyncAcks`. It keeps what the server would keep, the last ack per type, so a request
+stays well under the server's limit of 1000, and `ackSync(_:)` sends them. Sync needs a session token
+(`Client(serverURL:accessToken:)`); an API key gets a 403. With URLSession on Linux and Android the events arrive only
+once the server has sent the whole stream; the AsyncHTTPClient transport reads them as they come.
+
+```swift
+var acks = SyncAcks()
+do {
+    for try await event in session.syncStream([.authUsersV1, .assetsV2]) {
+        switch event.type {
+        case .assetV2:
+            let asset = try event.decode(Components.Schemas.SyncAssetV2.self)
+            store(asset)
+        case .assetDeleteV1:
+            remove(try event.decode(Components.Schemas.SyncAssetDeleteV1.self).assetId)
+        default:
+            break
+        }
+        acks.add(event.ack)
+    }
+} catch {
+    try? await session.ackSync(&acks)  // what was stored before the error still counts
+    throw error
+}
+try await session.ackSync(&acks)
+```
+
 `assetThumbnail(id:size:)` wraps `viewAsset` and returns the image bytes (WebP or JPEG, depending on the server's
 settings). Immich makes thumbnails in a background job, so right after an upload it can return an error until that
 job has run.
@@ -257,7 +289,7 @@ working copy of the spec first (see `scripts/prepare-spec.swift`):
   (`image/jpeg`, `video/mp4`), which the generated client would otherwise reject.
 
 The hand-written parts are `Client+Immich.swift` (auth, URL handling, dates), `RedirectSafety.swift`, `Upload.swift`,
-`FileBody.swift`, `Checksum.swift`, `Download.swift` and `Search.swift`.
+`FileBody.swift`, `Checksum.swift`, `Download.swift`, `Search.swift` and `Sync.swift`.
 
 ## Development
 

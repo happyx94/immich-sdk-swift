@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Still generated from Immich v4.0.1.
+
+- `syncStream(_:options:)` reads the sync stream (`POST /sync/stream`) line by line as an async sequence of
+  `SyncEvent` (type, ack and the JSON line), with `decode(_:)` for the data. The sync types are in the spec, so it
+  decodes straight into the generated ones, such as `Components.Schemas.SyncAssetV2`. It stops after `SyncCompleteV1`
+  or `SyncResetV1`. A stream that ends before either, including a dropped connection, throws `ImmichSyncError` with
+  code `.incomplete` instead of looking like a finished sync. Lines are capped at 16 MiB by default
+  (`SyncStreamOptions.maxLineSize`); `reset` starts the sync over. Checked against Immich v4.0.1.
+- `SyncAcks` collects acks and keeps what Immich v4.0.1 would keep: the last ack per type, every
+  `SyncPendingResetV1` ack, and only the `SyncResetV1` ack once there is one. `ackSync(_:)` sends them and empties
+  the set on success.
+- The generated `getSyncStream` drops the response body, so the stream is read through the middleware the `Client`
+  initializers in this package add. A client made with the generated initializer throws `.noResponseBody`.
+- Matches `SyncStream` and `SyncAcks` in the Go SDK (v0.1.12).
+
 ## 0.1.19
 
 Still generated from Immich v4.0.1.
