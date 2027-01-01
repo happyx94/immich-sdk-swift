@@ -18,7 +18,7 @@ small layer for auth, Immich's date format and uploads. It runs on Apple platfor
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.19"),
+    .package(url: "https://github.com/happyx94/immich-sdk-swift", from: "0.1.20"),
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Immich", package: "immich-sdk-swift")]),
@@ -36,7 +36,7 @@ usually work since Immich rarely removes fields.
 
 | immich-sdk-swift | Immich API |
 | --- | --- |
-| 0.1.0 to 0.1.16 | v4.0.1 |
+| 0.1.0 to 0.1.20 | v4.0.1 |
 
 The version is also in code: `ImmichAPI.version`.
 

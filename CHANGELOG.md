@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.20
 
 Still generated from Immich v4.0.1.
 
